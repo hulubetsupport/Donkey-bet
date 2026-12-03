@@ -1,0 +1,2609 @@
+/**
+ * HULU BET - Production server (rewrite)
+ * Required Render env vars: DATABASE_URL, BOT_TOKEN, ADMIN_PIN (8+ chars)
+ * Optional: PORT, ALLOW_QUERY_PIN=1 (lets old admin pages send ?pin= until you update them)
+ *
+ * What changed vs the old server:
+ *  - Every player call is authenticated with Telegram initData (userId is never trusted from the client)
+ *  - Crash games (Aviator/JetX) are server-authoritative: crash point is secret until the round is settled,
+ *    cashout multiplier is computed/validated on the server, winnings are always credited in the database
+ *  - Real Keno (20 of 80 draw + generated paytable that matches TARGET_RTP)
+ *  - Optional queries run inside SAVEPOINTs, so one failing side-query can no longer abort a whole payment
+ *  - Schema self-heals on start (adds any missing columns/indexes used below)
+ */
+'use strict';
+const path = require('path');
+const express = require('express');
+const compression = require('compression');
+const http = require('http');
+const { Server } = require('socket.io');
+const cors = require('cors');
+const { Pool } = require('pg');
+const crypto = require('crypto');
+require('dotenv').config();
+const { createMockPool } = require('./mock-db');
+const { r2, num, cashbackDue, kenoCycleState } = require('./lib/game-math');
+const { createTtlCache, createRateTracker, createChatBuffer } = require('./lib/cache');
+const { SPIN_SLICES, DEFAULT_DEPOSIT_ODD_REQ, DEFAULT_DEPOSIT_WAGER_MULT, rollSpinPrize, getSpinAvailability, computeClaimableCashback, computeFirstDepositBonus, computeWithdrawableBalance, evaluateWithdrawalEligibility } = require('./lib/bonus-engine');
+const { runTwelveHourAuditAndPrune, getRetentionStats, getReports12h } = require('./lib/audit-rollup');
+const { registerTelegramBot } = require('./lib/telegram-bot');
+const { mountAllGames, CRASH_GAMES } = require('./games');
+const { registerSportsbook } = require('./Sportserver');
+const { createSmsVerifyService, parsers: smsParsers } = require('./lib/sms-verify-server');
+const { normalizePeriod, periodCutoffMs, parseAdminRange, buildBestWinsPeriods, applyBestWinsShowcaseBaseline, buildUserHistorySummary } = require('./lib/stats-engine');
+const { registerBroadcastRoutes } = require('./lib/broadcast');
+const { extractPaymentRef } = require('./lib/payment-ref');
+const { FIRST_DEPOSIT_REQUIRED_MSG, ADMIN_NO_FIRST_DEP_MSG, attachFirstDepositInfo, checkUserFirstDeposit } = require('./lib/withdrawal-guard');
+
+const ENV = process.env;
+const HAS_DB = Boolean(ENV.DATABASE_URL);
+const HAS_BOT_TOKEN = Boolean(ENV.BOT_TOKEN);
+const RAW_ADMIN_PIN = String(ENV.ADMIN_PIN || '').trim();
+const ADMIN_PIN = RAW_ADMIN_PIN.length >= 4 ? RAW_ADMIN_PIN : '12345678';
+const RAW_AGENT_PIN = String(ENV.AGENT_ADMIN_PIN || '').trim();
+let agentPinHash = '';
+if (!HAS_DB) console.warn('[AI Studio] DATABASE_URL not set — using in-memory mock database');
+if (!HAS_BOT_TOKEN) console.warn('[AI Studio] BOT_TOKEN not set — demo browser session enabled');
+if (RAW_ADMIN_PIN.length < 4) console.warn('[AI Studio] ADMIN_PIN not set (or <4 chars) — using default demo PIN 12345678');
+
+const app = express();
+app.set('trust proxy', 1);
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' }, perMessageDeflate: false });
+app.use(cors({
+  origin: '*',
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'x-admin-token', 'x-agent-token', 'x-telegram-init-data', 'x-verify-token', 'x-webhook-token', 'Authorization']
+}));
+app.use(compression({ threshold: 1024 }));
+const jsonDefault = express.json({ limit: '100kb' });
+const jsonBroadcast = express.json({ limit: '8mb' });
+app.use((req, res, next) => (req.path === '/api/admin/broadcast/send' ? jsonBroadcast : jsonDefault)(req, res, next));
+app.use((err, _req, res, next) => {
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    return res.status(413).json({ success: false, message: 'Broadcast payload is too large (max 4 MB image).' });
+  }
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ success: false, message: 'Invalid JSON request body.' });
+  }
+  next(err);
+});
+app.use(express.urlencoded({ extended: false }));
+
+const pool = HAS_DB
+  ? new Pool({
+      connectionString: ENV.DATABASE_URL.replace(/[?&]channel_binding=require/, ''),
+      ssl: { rejectUnauthorized: false },
+      max: 20, idleTimeoutMillis: 30000, connectionTimeoutMillis: 8000, statement_timeout: 15000
+    })
+  : createMockPool();
+if (HAS_DB) pool.on('error', e => console.error('pg idle client error:', e.message));
+
+const cache = createTtlCache({ maxEntries: 300 });
+const cacheInvalidate = p => cache.invalidate(p);
+const rateTracker = createRateTracker({ maxKeys: 10000 });
+const chatBuffer = createChatBuffer(30, 120000);
+let schemaReady = false;
+let chatSendCount = 0;
+
+const CONFIG = {
+  TARGET_RTP: 0.70, AGENT_COMMISSION: 0.02, WELCOME_BONUS: 20, REFERRAL_BONUS: 10,
+  MIN_FIRST_DEP: 50, WAGER_REQ_MULT: 50, DEPOSIT_ODD_REQ: DEFAULT_DEPOSIT_ODD_REQ, DEPOSIT_WAGER_MULT: DEFAULT_DEPOSIT_WAGER_MULT, FIRST_DEP_BONUS_MIN: 300, FIRST_DEP_BONUS_PCT: 20,
+  MIN_DEP: 100, MAX_DEP: 100000, MIN_WTH: 100, MAX_WTH: 50000,
+  KENO_RTP: 0.70,   // Keno return-to-player
+  BUFFALO_RTP: 0.70, // Young Buffalo return-to-player
+  MIN_BET: 1, MAX_BET: 1000, MAX_PAYOUT: 20000, SAFETY_BUFFER: 50000, MAX_CRASH: 100,
+  DAILY_WTH_LIMIT: 100000, MAX_PENDING_WTH: 2, REVIEW_AMOUNT: 10000, DEP_EXPIRE_HOURS: 24
+};
+const _cbPct = parseFloat(ENV.CASHBACK_PERCENT);
+const _cbHr = parseFloat(ENV.CASHBACK_HOUR);
+const _cbMin = parseFloat(ENV.CASHBACK_MIN_LOSS);
+const CASHBACK = {
+  auto: ENV.CASHBACK_AUTO !== '0',
+  percent: Math.min(50, Math.max(1, Number.isFinite(_cbPct) ? (_cbPct > 0 && _cbPct < 1 ? _cbPct * 100 : _cbPct) : 10)),
+  hour: Math.min(23, Math.max(0, Number.isFinite(_cbHr) ? _cbHr : 10)),
+  minLoss: Math.max(10, Number.isFinite(_cbMin) ? _cbMin : 100)
+};
+const AGENTS = ['Agent1hulubet', 'Agent2hulubet'];
+const PAY_METHODS = ['Telebirr', 'CBE'];
+
+// ---------------------------------------------------------------- helpers
+class Biz extends Error { constructor(m, code = 400, extra = null) { super(m); this.code = code; this.extra = extra; } }
+const h = fn => async (req, res) => {
+  try { await fn(req, res); } catch (e) {
+    if (e instanceof Biz) return res.status(e.code).json({ success: false, message: e.message, ...(e.extra || {}) });
+    if (e.code === '23505') {
+      const cName = String(e.constraint || '').toLowerCase();
+      const det = String(e.detail || '').toLowerCase();
+      const isBankRef = cName.includes('bank_ref') || cName.includes('bank_txn') || cName.includes('ledger_ref') || det.includes('bank_txn_id') || det.includes('(ref)');
+      console.warn('[23505]', req.method, req.originalUrl, e.constraint || '', e.detail || '');
+      return res.status(409).json({
+        success: false,
+        message: isBankRef ? 'Duplicate reference (already used)' : 'Duplicate record conflict — please try again'
+      });
+    }
+    console.error('[ERR]', req.method, req.originalUrl, e.code || '', e.message); res.status(500).json({ success: false, message: 'Server error, please try again' });
+  }
+};
+// Runs fn in a transaction. Postgres deadlock (40P01) / serialization (40001) errors are retried automatically,
+// so fn must not have side effects outside the database (notifications, cache changes) - do those after tx() returns.
+async function tx(fn, tries = 3) {
+  for (let i = 1; ; i++) {
+    const c = await pool.connect();
+    try { await c.query('BEGIN'); const out = await fn(c); await c.query('COMMIT'); return out; }
+    catch (e) {
+      try { await c.query('ROLLBACK'); } catch (_) {}
+      if ((e.code === '40P01' || e.code === '40001') && i < tries) { await new Promise(r => setTimeout(r, 30 * i + Math.random() * 60)); continue; }
+      throw e;
+    } finally { c.release(); }
+  }
+}
+// Optional query inside a transaction: failure is rolled back to a savepoint instead of poisoning the transaction
+async function opt(c, sql, p) {
+  await c.query('SAVEPOINT sp');
+  try { const r = await c.query(sql, p); await c.query('RELEASE SAVEPOINT sp'); return r; }
+  catch (e) { await c.query('ROLLBACK TO SAVEPOINT sp'); console.warn('optional query failed:', e.message); return null; }
+}
+const audit = (c, uid, act, amt, b, a, ref) => opt(c,
+  `INSERT INTO balance_audit_logs (user_id,action_type,amount,balance_before,balance_after,reference_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+  [uid, act, amt, b, a, ref]);
+const newId = p => `${p}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+const mask = s => (s ? String(s).slice(0, 2) : 'us') + '***';
+const parseJson = v => (typeof v === 'string' ? JSON.parse(v) : (v || {}));
+
+// Casino stats are summed in memory and written in ONE update every 3s. This removes the single hot 'casino_vault' row
+// that every bet used to lock. Exact profit numbers in the admin dashboard come from universal_bets, not from this row.
+// Call vaultAdd() only AFTER the bet's transaction has committed.
+const vaultPending = { bal: 0, wagered: 0, payouts: 0, profit: 0, bonus: 0 };
+const vaultAdd = d => { for (const k in d) vaultPending[k] += d[k] || 0; };
+let vaultBalanceCache = 0;   // used only for the "is the bankroll healthy" check (SAFETY_BUFFER)
+async function flushVault() {
+  const p = { ...vaultPending };
+  if (!Object.values(p).some(v => v)) return;
+  for (const k in vaultPending) vaultPending[k] = 0;
+  try {
+    const r = await pool.query(`UPDATE casino_vault SET vault_balance=vault_balance+$1,total_wagered=total_wagered+$2,total_payouts=total_payouts+$3,
+      gross_profit=gross_profit+$4,total_bonus_awarded=total_bonus_awarded+$5,updated_at=NOW() WHERE id=1 RETURNING vault_balance`, [p.bal, p.wagered, p.payouts, p.profit, p.bonus]);
+    if (r.rows && r.rows[0] && r.rows[0].vault_balance !== undefined) {
+      vaultBalanceCache = num(r.rows[0].vault_balance);
+    }
+  } catch (e) { for (const k in p) vaultPending[k] += p[k]; console.error('vault flush failed, will retry:', e.message); }
+}
+setInterval(flushVault, 3000).unref();
+async function refreshVaultCache() { try { const r = await pool.query('SELECT vault_balance FROM casino_vault WHERE id=1'); vaultBalanceCache = num(r.rows[0]?.vault_balance); } catch (e) {} }
+setInterval(refreshVaultCache, 60e3).unref();
+const bankrollSafe = () => vaultBalanceCache + vaultPending.bal >= CONFIG.SAFETY_BUFFER;
+
+// Active crash bets kept in memory: status polling (4/s per player) no longer touches the database.
+// The database stays the source of truth; after a restart the cache refills itself on the first poll.
+const flights = new Map();   // betId -> { uid, cp, auto, start(ms) }
+
+const limit = (name, max, ms) => (req, res, next) => {
+  const k = name + ':' + (req.tg ? 'u' + req.tg.id : req.ip);
+  if (!rateTracker.hit(k, max, ms).allowed) return res.status(429).json({ success: false, message: 'Too many requests, slow down' });
+  next();
+};
+setInterval(() => {
+  const n = Date.now();
+  rateTracker.cleanup(n);
+  for (const [ip, f] of adminFails) if (n - f.t >= 15 * 60e3) adminFails.delete(ip);
+}, 600e3).unref();
+
+// ---- Telegram initData verification (fail closed on bad signatures and in production) ----
+const ALLOW_DEMO = !HAS_BOT_TOKEN || ENV.ALLOW_DEMO_SESSION === '1' || ENV.NODE_ENV !== 'production';
+function parseInitData(initData) {
+  if (!initData || typeof initData !== 'string') return null;
+  if (ALLOW_DEMO && initData === 'demo_session') {
+    return { id: '1000001', username: 'demo_player', first_name: 'Demo', last_name: 'Player' };
+  }
+  if (!HAS_BOT_TOKEN) return null;
+  const p = new URLSearchParams(initData), hash = p.get('hash');
+  if (!hash) return null;
+  p.delete('hash');
+  const dcs = [...p.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(ENV.BOT_TOKEN).digest();
+  const calc = crypto.createHmac('sha256', secret).update(dcs).digest('hex');
+  if (calc.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(calc), Buffer.from(hash))) return null;
+  const age = Date.now() / 1000 - Number(p.get('auth_date') || 0);
+  if (!(age > -300 && age < 86400)) return null;
+  try { return JSON.parse(p.get('user')); } catch { return null; }
+}
+function userAuth(req, res, next) {
+  const u = parseInitData(req.headers['x-telegram-init-data'] || req.body?.initData || req.query?.initData);
+  if (!u || !u.id) {   // only FAILED logins count against an IP (many players can share one mobile-carrier IP)
+    const r = rateTracker.hit('authfail:' + req.ip, 60, 60e3);
+    return res.status(r.allowed ? 401 : 429).json({ success: false, message: r.allowed ? 'Session expired. Please reopen the app from Telegram.' : 'Too many failed attempts' });
+  }
+  req.tg = { id: String(u.id), username: u.username || '', name: [u.first_name, u.last_name].filter(Boolean).join(' ') || 'Player' };
+  next();
+}
+
+// ---- Admin & Agent auth: constant-time compare + scrypt hash + lockout after 5 wrong tries / 15 min ----
+const adminFails = new Map();
+const sha = s => crypto.createHash('sha256').update(String(s)).digest();
+const safePinEq = (a, b) => Boolean(a && b && crypto.timingSafeEqual(sha(a), sha(b)));
+function hashPin(pin) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(pin), salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+function verifyPinHash(pin, stored) {
+  const [salt, expected] = String(stored || '').split(':');
+  if (!salt || !expected) return false;
+  try {
+    const actual = crypto.scryptSync(String(pin), salt, 32);
+    const expBuf = Buffer.from(expected, 'hex');
+    return actual.length === expBuf.length && crypto.timingSafeEqual(actual, expBuf);
+  } catch (_) { return false; }
+}
+const isAgentConfigured = () => Boolean(RAW_AGENT_PIN.length >= 4 || agentPinHash);
+const checkMasterPin = given => safePinEq(given, ADMIN_PIN);
+function checkAgentPin(given) {
+  if (!given || safePinEq(given, ADMIN_PIN)) return false;
+  if (RAW_AGENT_PIN.length >= 4) return safePinEq(given, RAW_AGENT_PIN);
+  if (agentPinHash) return verifyPinHash(given, agentPinHash);
+  return false;
+}
+function adminAuth(req, res, next) {
+  const f = adminFails.get(req.ip) || { n: 0, t: 0 }, fresh = Date.now() - f.t < 15 * 60e3;
+  if (fresh && f.n >= 5) return res.status(429).json({ success: false, message: 'Locked for 15 minutes after 5 failed attempts.' });
+  const given = String(req.headers['x-admin-token'] || req.body?.pin || (ENV.ALLOW_QUERY_PIN === '1' ? req.query.pin : '') || '').trim();
+  if (!given) return res.status(403).json({ success: false, message: 'Please enter your Admin PIN.' });
+  if (!checkMasterPin(given)) {
+    const nextN = (fresh ? f.n : 0) + 1;
+    adminFails.set(req.ip, { n: nextN, t: Date.now() });
+    const left = Math.max(0, 5 - nextN);
+    return res.status(403).json({ success: false, message: left > 0 ? `Invalid Master Admin PIN! (${left} tries left)` : 'Invalid Admin PIN! Locked for 15 minutes.' });
+  }
+  adminFails.delete(req.ip); req.role = 'admin'; req.actor = String(req.body?.actor || 'Admin').slice(0, 40); next();
+}
+function agentOrAdminAuth(req, res, next) {
+  const f = adminFails.get(req.ip) || { n: 0, t: 0 }, fresh = Date.now() - f.t < 15 * 60e3;
+  if (fresh && f.n >= 5) return res.status(429).json({ success: false, message: 'Locked for 15 minutes after 5 failed attempts.' });
+  const given = String(req.headers['x-agent-token'] || req.headers['x-admin-token'] || req.body?.pin || '').trim();
+  if (!given) return res.status(403).json({ success: false, message: 'Please enter your Withdrawal Agent PIN.' });
+  if (checkMasterPin(given)) {
+    adminFails.delete(req.ip); req.role = 'admin'; req.actor = String(req.body?.actor || 'Admin').slice(0, 40); return next();
+  }
+  if (checkAgentPin(given)) {
+    adminFails.delete(req.ip); req.role = 'agent'; req.actor = ('Agent: ' + String(req.body?.actor || 'Cashier')).slice(0, 40); return next();
+  }
+  const nextN = (fresh ? f.n : 0) + 1;
+  adminFails.set(req.ip, { n: nextN, t: Date.now() });
+  const left = Math.max(0, 5 - nextN);
+  return res.status(403).json({ success: false, message: left > 0 ? `Invalid Agent PIN! (${left} tries left)` : 'Too many failed attempts! Locked for 15 minutes.' });
+}
+const admin = [limit('admin', 240, 60e3), adminAuth];
+const agentAccess = [limit('agent', 240, 60e3), agentOrAdminAuth];
+const alog = (req, action, detail) => pool.query(
+  'INSERT INTO admin_actions (actor,action,detail,ip) VALUES ($1,$2,$3,$4)', [req.actor, action, String(detail).slice(0, 500), req.ip]).catch(() => {});
+
+async function lockUser(c, uid) {
+  const r = await c.query('SELECT * FROM users WHERE user_id=$1 FOR UPDATE', [uid]);
+  if (!r.rows.length) throw new Biz('User not found', 404);
+  if (['banned', 'suspended'].includes(String(r.rows[0].status).toLowerCase())) throw new Biz('Account is restricted. Contact support.', 403);
+  return r.rows[0];
+}
+const validWager = v => {
+  const w = r2(v);
+  if (!Number.isFinite(w) || w < CONFIG.MIN_BET || w > CONFIG.MAX_BET) throw new Biz(`Bet must be between ${CONFIG.MIN_BET} and ${CONFIG.MAX_BET} ETB`);
+  return w;
+};
+function validPicks(p) {
+  if (!Array.isArray(p) || p.length < 1 || p.length > 10) throw new Biz('Pick 1 to 10 numbers');
+  const n = p.map(Number), s = new Set(n);
+  if (s.size !== n.length || n.some(x => !Number.isInteger(x) || x < 1 || x > 80)) throw new Biz('Invalid number picks');
+  return n.sort((a, b) => a - b);
+}
+const userView = (u, isNew) => {
+  const wInfo = computeWithdrawableBalance({
+    balance: u.balance,
+    bonusBalance: u.bonus_balance,
+    wagerRequirementLeft: u.wager_requirement_left,
+    totalDeposited: u.total_deposited,
+    depositOddsLeft: u.deposit_odds_left,
+    firstDepositCompleted: u.first_deposit_completed,
+    depositOddReq: CONFIG.DEPOSIT_ODD_REQ
+  });
+  return {
+    success: true, isNew, userId: u.user_id, username: u.telegram_username, name: u.full_name,
+    balance: num(u.balance), bonusBalance: num(u.bonus_balance),
+    lockedBonusBalance: wInfo.lockedBonus, withdrawableBalance: wInfo.withdrawableBalance,
+    totalDeposited: num(u.total_deposited), totalWagered: num(u.total_wagered),
+    firstDepositCompleted: u.first_deposit_completed,
+    wagerRequirementLeft: num(u.wager_requirement_left),
+    wagerReqMult: CONFIG.WAGER_REQ_MULT,
+    depositOddReq: wInfo.depositOddReq,
+    depositOddsLeft: wInfo.depositOddsLeft,
+    depositWagerMult: wInfo.depositOddReq,
+    depositWagerLeft: wInfo.depositOddsLeft,
+    firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
+    firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
+    role: u.role, status: u.status
+  };
+};
+
+// ---------------------------------------------------------------- schema + settings
+async function ensureSchema() {
+  const S = [
+    `CREATE TABLE IF NOT EXISTS casino_vault (id INTEGER PRIMARY KEY DEFAULT 1,vault_balance NUMERIC(14,2) DEFAULT 200000.00,total_wagered NUMERIC(14,2) DEFAULT 0,total_payouts NUMERIC(14,2) DEFAULT 0,gross_profit NUMERIC(14,2) DEFAULT 0,total_bonus_awarded NUMERIC(14,2) DEFAULT 0,updated_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS users (user_id VARCHAR(64) PRIMARY KEY,telegram_username VARCHAR(128) DEFAULT '',full_name VARCHAR(128) DEFAULT 'Player',balance NUMERIC(14,2) DEFAULT 0,bonus_balance NUMERIC(14,2) DEFAULT 0,wager_requirement_left NUMERIC(14,2) DEFAULT 0,deposit_odds_left NUMERIC(14,2) DEFAULT 0,total_deposited NUMERIC(14,2) DEFAULT 0,total_wagered NUMERIC(14,2) DEFAULT 0,total_won NUMERIC(14,2) DEFAULT 0,first_deposit_completed VARCHAR(8) DEFAULT 'NO',referrer_id VARCHAR(64) DEFAULT '',referral_paid BOOLEAN DEFAULT FALSE,last_cashback_at TIMESTAMPTZ,last_spin_at TIMESTAMPTZ,cashback_settled_loss NUMERIC(14,2) DEFAULT 0,last_active_at TIMESTAMPTZ DEFAULT NOW(),role VARCHAR(24) DEFAULT 'player',status VARCHAR(24) DEFAULT 'active',created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS transactions (txn_id VARCHAR(64) PRIMARY KEY,user_id VARCHAR(64) NOT NULL,username VARCHAR(128) DEFAULT '',type VARCHAR(32) NOT NULL,method VARCHAR(32) DEFAULT '',amount NUMERIC(14,2) NOT NULL,net_amount NUMERIC(14,2) DEFAULT 0,bank_txn_id VARCHAR(64),sender_account VARCHAR(128) DEFAULT '',agent_assigned VARCHAR(64) DEFAULT '',status VARCHAR(32) DEFAULT 'PENDING',remarks TEXT DEFAULT '',processed_by VARCHAR(64) DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS universal_bets (bet_id VARCHAR(64) PRIMARY KEY,user_id VARCHAR(64) NOT NULL,username VARCHAR(128) DEFAULT '',game_name VARCHAR(64) NOT NULL,bet_amount NUMERIC(14,2) NOT NULL,multiplier NUMERIC(10,4) DEFAULT 0,payout NUMERIC(14,2) DEFAULT 0,house_profit NUMERIC(14,2) DEFAULT 0,status VARCHAR(24) DEFAULT 'IN_FLIGHT',flight_start TIMESTAMPTZ DEFAULT NOW(),created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS balance_audit_logs (id BIGSERIAL PRIMARY KEY,user_id VARCHAR(64),action_type VARCHAR(40),amount NUMERIC(14,2),balance_before NUMERIC(14,2),balance_after NUMERIC(14,2),reference_id VARCHAR(64),created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS system_settings (key VARCHAR(64) PRIMARY KEY,value TEXT)`,
+    `CREATE TABLE IF NOT EXISTS admin_actions (id BIGSERIAL PRIMARY KEY,actor TEXT,action TEXT,detail TEXT,ip TEXT,created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS chat_messages (id BIGSERIAL PRIMARY KEY,user_id VARCHAR(64),username VARCHAR(128),message TEXT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS game_12h_reports (id BIGSERIAL PRIMARY KEY,period_start TIMESTAMPTZ,period_end TIMESTAMPTZ,game_name VARCHAR(64),total_bets INTEGER,won_bets INTEGER,lost_bets INTEGER,total_wagered NUMERIC(14,2),total_payout NUMERIC(14,2),net_profit NUMERIC(14,2),actual_rtp NUMERIC(6,2),unique_players INTEGER,audit_entries_purged INTEGER DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS promo_codes (code VARCHAR(64) PRIMARY KEY,bonus_amount NUMERIC(14,2) NOT NULL,max_uses INTEGER DEFAULT 100,times_used INTEGER DEFAULT 0,is_active BOOLEAN DEFAULT TRUE,created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS bonus_amount NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 100, ADD COLUMN IF NOT EXISTS times_used INTEGER DEFAULT 0, ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE`,
+    `CREATE TABLE IF NOT EXISTS promo_redemptions (id BIGSERIAL PRIMARY KEY,user_id VARCHAR(64) NOT NULL,code VARCHAR(64) NOT NULL,amount_awarded NUMERIC(14,2) DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `ALTER TABLE promo_redemptions ADD COLUMN IF NOT EXISTS amount_awarded NUMERIC(14,2) DEFAULT 0`,
+    `INSERT INTO promo_codes (code,bonus_amount,max_uses) VALUES ('HULU50',50,100) ON CONFLICT (code) DO NOTHING`,
+    `CREATE TABLE IF NOT EXISTS sports_bets (ticket_id VARCHAR(64) PRIMARY KEY,bet_id VARCHAR(64),user_id VARCHAR(64),username VARCHAR(128),match_id VARCHAR(64),match_title TEXT,market TEXT,odds NUMERIC(8,2),stake NUMERIC(14,2),potential_win NUMERIC(14,2),cashout_value NUMERIC(14,2),payout NUMERIC(14,2) DEFAULT 0,status VARCHAR(24) DEFAULT 'IN_PLAY',created_at TIMESTAMPTZ DEFAULT NOW(),settled_at TIMESTAMPTZ)`,
+    `ALTER TABLE sports_bets ADD COLUMN IF NOT EXISTS ticket_id VARCHAR(64), ADD COLUMN IF NOT EXISTS bet_id VARCHAR(64), ADD COLUMN IF NOT EXISTS user_id VARCHAR(64), ADD COLUMN IF NOT EXISTS username VARCHAR(128), ADD COLUMN IF NOT EXISTS match_id VARCHAR(64), ADD COLUMN IF NOT EXISTS match_title TEXT, ADD COLUMN IF NOT EXISTS market TEXT, ADD COLUMN IF NOT EXISTS odds NUMERIC(8,2), ADD COLUMN IF NOT EXISTS stake NUMERIC(14,2), ADD COLUMN IF NOT EXISTS potential_win NUMERIC(14,2), ADD COLUMN IF NOT EXISTS cashout_value NUMERIC(14,2), ADD COLUMN IF NOT EXISTS payout NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS status VARCHAR(24) DEFAULT 'IN_PLAY', ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW(), ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS uq_sports_ticket ON sports_bets (ticket_id) WHERE ticket_id IS NOT NULL`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_balance NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS wager_requirement_left NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS deposit_odds_left NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS total_won NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS total_wagered NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS total_deposited NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS referrer_id VARCHAR(64) DEFAULT '', ADD COLUMN IF NOT EXISTS referral_paid BOOLEAN DEFAULT FALSE, ADD COLUMN IF NOT EXISTS last_cashback_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS last_spin_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS cashback_settled_loss NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ`,
+    `CREATE TABLE IF NOT EXISTS payment_accounts (id SERIAL PRIMARY KEY,method VARCHAR(32) NOT NULL,account_name VARCHAR(120) NOT NULL,account_number VARCHAR(64) NOT NULL,owner_label VARCHAR(80) DEFAULT 'Owner',sms_agent_id INTEGER,is_active BOOLEAN DEFAULT TRUE,is_primary BOOLEAN DEFAULT FALSE,notes TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS owner_agent_ledger (id SERIAL PRIMARY KEY,entry_type VARCHAR(32) NOT NULL,method VARCHAR(32) DEFAULT 'Telebirr',agent_name VARCHAR(80) NOT NULL,account_id INTEGER,amount NUMERIC(14,2) NOT NULL,bank_ref VARCHAR(64),owner_balance_before NUMERIC(14,2) DEFAULT 0,owner_balance_after NUMERIC(14,2) DEFAULT 0,raw_sms TEXT DEFAULT '',notes TEXT DEFAULT '',actor VARCHAR(80) DEFAULT 'Admin',created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS uq_owner_ledger_ref ON owner_agent_ledger (bank_ref) WHERE bank_ref IS NOT NULL AND bank_ref <> ''`,
+    `ALTER TABLE transactions ADD COLUMN IF NOT EXISTS net_amount NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW(), ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW(), ADD COLUMN IF NOT EXISTS bank_txn_id VARCHAR(64), ADD COLUMN IF NOT EXISTS processed_by VARCHAR(64) DEFAULT '', ADD COLUMN IF NOT EXISTS agent_assigned VARCHAR(64) DEFAULT '', ADD COLUMN IF NOT EXISTS sender_account VARCHAR(128) DEFAULT '', ADD COLUMN IF NOT EXISTS recipient_name VARCHAR(120) DEFAULT '', ADD COLUMN IF NOT EXISTS remarks TEXT DEFAULT '', ADD COLUMN IF NOT EXISTS target_account_id INTEGER, ADD COLUMN IF NOT EXISTS target_account_name VARCHAR(120) DEFAULT '', ADD COLUMN IF NOT EXISTS target_account_number VARCHAR(64) DEFAULT '', ADD COLUMN IF NOT EXISTS payout_ref VARCHAR(64) DEFAULT '', ADD COLUMN IF NOT EXISTS payout_verified BOOLEAN DEFAULT FALSE`,
+    `ALTER TABLE transactions ALTER COLUMN method SET DEFAULT '', ALTER COLUMN method DROP NOT NULL`,
+    `ALTER TABLE transactions ALTER COLUMN net_amount SET DEFAULT 0, ALTER COLUMN net_amount DROP NOT NULL`,
+    `ALTER TABLE transactions ALTER COLUMN username SET DEFAULT '', ALTER COLUMN username DROP NOT NULL`,
+    `ALTER TABLE universal_bets ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW(), ADD COLUMN IF NOT EXISTS flight_start TIMESTAMPTZ`,
+    `ALTER TABLE casino_vault ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
+    `INSERT INTO casino_vault (id,vault_balance) VALUES (1,200000.00) ON CONFLICT DO NOTHING`,
+    `INSERT INTO system_settings (key,value) VALUES ('owner_wallet_balance','0') ON CONFLICT (key) DO NOTHING`,
+    `ALTER TABLE transactions ALTER COLUMN bank_txn_id DROP DEFAULT`,
+    `UPDATE transactions SET bank_txn_id=NULL WHERE bank_txn_id=''`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS uq_txn_bank_ref ON transactions (bank_txn_id) WHERE bank_txn_id IS NOT NULL AND bank_txn_id <> ''`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS uq_promo_user_code ON promo_redemptions (user_id, code)`,
+    `CREATE INDEX IF NOT EXISTS idx_bets_user ON universal_bets (user_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_bets_created ON universal_bets (created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_bets_status ON universal_bets (status)`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_created ON balance_audit_logs (created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_reports12h_created ON game_12h_reports (created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_sports_user ON sports_bets (user_id, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_tx_status ON transactions (type, status, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_referrer ON users (referrer_id) WHERE referrer_id <> ''`,
+    `CREATE INDEX IF NOT EXISTS idx_bets_game_status_created ON universal_bets (game_name, status, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_bets_won_payout ON universal_bets (created_at DESC) WHERE status='WON' AND payout>=100`,
+    `CREATE INDEX IF NOT EXISTS idx_bets_inflight_start ON universal_bets (user_id, flight_start) WHERE status='IN_FLIGHT'`,
+    `CREATE INDEX IF NOT EXISTS idx_sports_status_match ON sports_bets (status, match_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_tx_user_created ON transactions (user_id, created_at DESC)`
+  ];
+  for (const s of S) { try { await pool.query(s); } catch (e) { console.warn('schema step skipped:', e.message.slice(0, 120), '|', s.slice(0, 60)); } }
+  try {
+    const cntAcc = await pool.query('SELECT COUNT(*) n FROM payment_accounts');
+    if (Number(cntAcc.rows[0]?.n || 0) === 0) {
+      await pool.query(
+        `INSERT INTO payment_accounts (method,account_name,account_number,owner_label,is_active,is_primary,notes)
+         VALUES ('Telebirr','Aymen','0996910607','Owner',TRUE,TRUE,'Default Telebirr'),
+                ('CBE','Aymen','1000562339427','Owner',TRUE,TRUE,'Default CBE')`
+      );
+    }
+  } catch (e) { console.warn('seed payment_accounts:', e.message); }
+  if (HAS_DB) {
+    try {
+      const keepByTable = {
+        sports_bets: new Set(['id', 'bet_id', 'ticket_id', 'user_id', 'username', 'match_id', 'match_title', 'market', 'odds', 'stake', 'potential_win', 'cashout_value', 'payout', 'status', 'created_at', 'settled_at']),
+        transactions: new Set(['txn_id', 'user_id', 'type', 'amount'])
+      };
+      for (const [tbl, keep] of Object.entries(keepByTable)) {
+        const cols = await pool.query(`SELECT column_name,is_nullable,column_default FROM information_schema.columns WHERE table_name=$1`, [tbl]);
+        for (const c of cols.rows) {
+          if (!keep.has(c.column_name) && c.is_nullable === 'NO' && c.column_default === null && /^[a-z_][a-z0-9_]*$/.test(c.column_name)) {
+            await pool.query(`ALTER TABLE "${tbl}" ALTER COLUMN "${c.column_name}" DROP NOT NULL`).catch(() => {});
+          }
+        }
+      }
+    } catch (_) {}
+  }
+  try {
+    const base = await pool.query(`INSERT INTO system_settings (key,value) VALUES ('rtp_baseline_70_v1','done') ON CONFLICT (key) DO NOTHING RETURNING key`);
+    if (base.rowCount === 1) {
+      for (const [k, v] of [['target_rtp', '0.70'], ['keno_rtp', '0.70'], ['buffalo_rtp', '0.70']]) {
+        await pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, v]);
+      }
+    }
+  } catch (_) {}
+  await smsVerifier.ensureSchemaAndToken();
+}
+async function loadSettings() {
+  const norm = v => { const x = parseFloat(v); return x > 1 ? x / 100 : x; };
+  if (ENV.TARGET_RTP) CONFIG.TARGET_RTP = norm(ENV.TARGET_RTP) || CONFIG.TARGET_RTP;
+  if (ENV.KENO_RTP) CONFIG.KENO_RTP = norm(ENV.KENO_RTP) || CONFIG.KENO_RTP;
+  if (ENV.BUFFALO_RTP) CONFIG.BUFFALO_RTP = norm(ENV.BUFFALO_RTP) || CONFIG.BUFFALO_RTP;
+  try {
+    const r = await pool.query('SELECT key,value FROM system_settings');
+    r.rows.forEach(({ key, value }) => {
+      if (key === 'target_rtp' && Number.isFinite(norm(value))) CONFIG.TARGET_RTP = norm(value);
+      if (key === 'keno_rtp' && Number.isFinite(norm(value))) CONFIG.KENO_RTP = norm(value);
+      if (key === 'buffalo_rtp' && Number.isFinite(norm(value))) CONFIG.BUFFALO_RTP = norm(value);
+      if (key === 'agent_commission' && Number.isFinite(norm(value))) CONFIG.AGENT_COMMISSION = norm(value);
+      if (key === 'welcome_bonus' && Number.isFinite(parseFloat(value))) CONFIG.WELCOME_BONUS = parseFloat(value);
+      if (key === 'referral_bonus' && Number.isFinite(parseFloat(value))) CONFIG.REFERRAL_BONUS = parseFloat(value);
+      if (key === 'wager_req_mult') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 1 && v <= 100) CONFIG.WAGER_REQ_MULT = v; }
+      if (key === 'first_dep_bonus_pct') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 0 && v <= 200) CONFIG.FIRST_DEP_BONUS_PCT = v; }
+      if (key === 'first_dep_bonus_min') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 50) CONFIG.FIRST_DEP_BONUS_MIN = v; }
+      if (key === 'agent_pin_hash' && typeof value === 'string' && value.includes(':')) agentPinHash = value;
+      if (key === 'cashback_percent') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 1 && v <= 50) CASHBACK.percent = v; }
+      if (key === 'cashback_min_loss') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 10) CASHBACK.minLoss = v; }
+    });
+  } catch (e) { console.warn('settings not loaded:', e.message); }
+  console.log(`Settings: RTP=${CONFIG.TARGET_RTP * 100}% (Keno ${CONFIG.KENO_RTP * 100}%, Buffalo ${CONFIG.BUFFALO_RTP * 100}%) commission=${CONFIG.AGENT_COMMISSION * 100}% welcome=${CONFIG.WELCOME_BONUS} ref=${CONFIG.REFERRAL_BONUS} bonusWager=${CONFIG.WAGER_REQ_MULT}x firstDep=${CONFIG.FIRST_DEP_BONUS_PCT}%@${CONFIG.FIRST_DEP_BONUS_MIN} cashback=${CASHBACK.percent}%`);
+}
+
+// Telegram notifications (player gets a message when a request is approved/rejected; admin chat gets new requests)
+async function notify(chatId, text) {
+  if (!HAS_BOT_TOKEN || typeof fetch !== 'function' || !/^\d+$/.test(String(chatId || ''))) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${ENV.BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text }) });
+  } catch (e) { console.warn('notify failed:', e.message); }
+}
+const notifyAdmins = text => ENV.ADMIN_CHAT_ID ? notify(ENV.ADMIN_CHAT_ID, text) : null;
+const fmt = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// ---- Unified payment gateway (Telebirr / CBE): uses external verify server when configured, or built-in SMS ledger as fallback
+const AUTO_DEP_MAX = Number(ENV.AUTO_DEP_MAX || 2000);   // verified deposits above this wait for a cashier instead of auto-crediting
+const DEFAULT_VERIFI_URL = 'https://verifiy-server.app.aletcloud.com/api/verify';
+const VERIFI_URL = String(ENV.VERIFI_URL || DEFAULT_VERIFI_URL).trim();
+const VERIFY_BASE_URL = VERIFI_URL.replace(/\/api\/verify\/?$/i, '');
+const USE_EXTERNAL_VERIFI = ENV.USE_EXTERNAL_VERIFI === '1' || (ENV.USE_EXTERNAL_VERIFI !== '0' && Boolean(ENV.VERIFI_TOKEN));
+const smsVerifier = createSmsVerifyService({ pool, env: ENV, admin, h });
+async function verifyWithGateway(ref, amount, claimMeta = null) {
+  if (USE_EXTERNAL_VERIFI) {
+    if (!ENV.VERIFI_TOKEN) throw new Biz('Automatic verification is not available right now. Use "Send Deposit Request".', 503);
+    const u = new URL(VERIFI_URL);
+    u.searchParams.set('token', ENV.VERIFI_TOKEN); u.searchParams.set('ref', ref); u.searchParams.set('amount', String(amount));
+    if (claimMeta?.username) u.searchParams.set('username', String(claimMeta.username));
+    if (claimMeta?.txnId) u.searchParams.set('txn_id', String(claimMeta.txnId));
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 35000);
+    try {
+      const r = await fetch(u, { signal: ctl.signal }), text = await r.text();
+      if (r.status === 401 || r.status === 403) {
+        throw new Biz('Verification gateway rejected server token. Contact support or use "Send Deposit Request".', 503);
+      }
+      let body = {}; try { body = JSON.parse(text); } catch (e) {}
+      return { ok: r.ok, body, raw: text.slice(0, 200) };
+    } finally { clearTimeout(timer); }
+  }
+  const body = await smsVerifier.verifyPaymentDirect(ref, amount, '', claimMeta);
+  return { ok: true, body, raw: '' };
+}
+async function verifyWithdrawalWithGateway({ txnId, method, amount, recipientAccount, customerName, ref, since, actor, readOnly = false }) {
+  if (USE_EXTERNAL_VERIFI) {
+    if (!ENV.VERIFI_TOKEN) throw new Biz('VERIFI_TOKEN is not configured for External Verify Server', 503);
+    const ep = readOnly ? '/api/check-withdrawal' : '/api/verify-withdrawal';
+    const u = new URL(`${VERIFY_BASE_URL}${ep}`);
+    u.searchParams.set('token', ENV.VERIFI_TOKEN);
+    if (amount !== undefined && amount !== null && Number.isFinite(Number(amount))) u.searchParams.set('amount', String(amount));
+    if (txnId) {
+      u.searchParams.set('withdrawal_id', String(txnId));
+      u.searchParams.set('txn_id', String(txnId));
+    }
+    if (customerName) u.searchParams.set('name', String(customerName));
+    if (ref) u.searchParams.set('ref', String(ref));
+    if (method) u.searchParams.set('bank', String(method));
+    if (recipientAccount) u.searchParams.set('account', String(recipientAccount));
+    if (since) u.searchParams.set('since', String(since));
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
+    try {
+      const r = await fetch(u, { signal: ctl.signal }), text = await r.text();
+      if (r.status === 401 || r.status === 403) {
+        throw new Biz('Verification gateway rejected server token.', 503);
+      }
+      let body = {}; try { body = JSON.parse(text); } catch (e) {}
+      const stRaw = String(body.status || '');
+      const stLow = stRaw.toLowerCase();
+      const isMatched = r.ok && (stLow === 'payout_verified' || stLow === 'verified' || (readOnly && stLow === 'found') || body.verified === true);
+      return {
+        matched: isMatched,
+        status: stRaw || (r.ok ? 'Not_Found' : `HTTP_${r.status}`),
+        bank: body.bank || method || '',
+        ref: body.ref_no || body.ref || ref || '',
+        amount: Number(body.amount ?? amount ?? 0),
+        party: body.customer_name || body.party || '',
+        recipientAccount: body.recipient_account || recipientAccount || '',
+        agentId: body.agent_id || null,
+        agentName: body.agent || body.agent_name || 'Owner',
+        matchMode: body.match_mode || (ref ? 'ref' : 'name'),
+        expected: body.expected,
+        actual: body.actual,
+        reason: body.message || body.reason || (isMatched ? '' : `Verify server returned ${stRaw || r.status}`)
+      };
+    } finally { clearTimeout(timer); }
+  }
+  return smsVerifier.matchWithdrawalSms({ txnId, method, amount, recipientAccount, customerName, ref, since, actor, readOnly });
+}
+const gatewayVerified = b => !!b && (String(b.status || '').toLowerCase() === 'verified' || b.verified === true);
+const gatewayAmount = b => { const n = Number(b && (b.amount ?? (b.data && b.data.amount))); return Number.isFinite(n) && n > 0 ? n : null; };
+
+const AUTO_WITHDRAWAL_POLL_MS = Math.max(200, Math.min(60000, Number(ENV.AUTO_WITHDRAWAL_POLL_MS || 20000) || 20000));
+let autoWithdrawalBusy = false;
+async function processAutoPaidWithdrawals() {
+  if (!schemaReady || autoWithdrawalBusy) return 0;
+  if (USE_EXTERNAL_VERIFI && !ENV.VERIFI_TOKEN) return 0;
+  autoWithdrawalBusy = true;
+  let paidCount = 0;
+  try {
+    const pendingRes = await pool.query(
+      `SELECT txn_id,user_id,method,amount,sender_account,recipient_name,payout_ref,created_at FROM transactions WHERE type='WITHDRAWAL' AND status='PENDING' ORDER BY created_at ASC LIMIT 25`
+    );
+    for (const row of pendingRes.rows) {
+      try {
+        const customerName = await resolveWithdrawalCustomerName(row.user_id, '', row);
+        const sinceIso = row.created_at ? new Date(row.created_at).toISOString() : '';
+        const matched = await verifyWithdrawalWithGateway({
+          txnId: row.txn_id,
+          method: row.method,
+          amount: row.amount,
+          recipientAccount: row.sender_account,
+          customerName,
+          ref: row.payout_ref || '',
+          since: sinceIso,
+          actor: 'AutoVerify',
+          readOnly: false
+        });
+        const stLow = String(matched?.status || '').toLowerCase();
+        const confirmed = Boolean(matched?.matched) && (stLow === 'payout_verified' || stLow === 'verified');
+        if (!confirmed) continue;
+
+        const upd = await pool.query(
+          `UPDATE transactions SET status='APPROVED',remarks=$1,processed_by='AutoVerify',payout_ref=COALESCE(NULLIF($2,''),payout_ref),payout_verified=TRUE,agent_assigned=COALESCE(NULLIF($3,''),agent_assigned),updated_at=NOW() WHERE txn_id=$4 AND type='WITHDRAWAL' AND status='PENDING' RETURNING user_id,amount,method`,
+          [
+            `Auto-paid via ${matched.bank || row.method} (${matched.ref || 'Verified'})`,
+            matched.ref || '',
+            matched.agentName || '',
+            row.txn_id
+          ]
+        );
+        if (upd.rowCount === 1) {
+          paidCount++;
+          cacheInvalidate('admin:dashboard');
+          await pool.query(
+            `INSERT INTO admin_actions (actor,action,detail,ip) VALUES ($1,$2,$3,$4)`,
+            ['AutoVerify', 'auto-approve-withdrawal', `${row.txn_id} ref=${matched.ref || ''} (${matched.agentName || 'Owner'})`, 'auto-poller']
+          ).catch(() => {});
+          notify(row.user_id, `Your withdrawal of ${fmt(row.amount)} ETB was automatically paid out via ${row.method}.`);
+        }
+      } catch (e) {
+        if (e?.status !== 503) console.warn('auto-withdrawal verify:', row.txn_id, e.message);
+      }
+    }
+  } catch (e) {
+    console.warn('auto-withdrawal poll:', e.message);
+  } finally {
+    autoWithdrawalBusy = false;
+  }
+  return paidCount;
+}
+
+async function loadActivePaymentAccounts() {
+  return cache.getOrLoad('public:accounts', 10000, async () => {
+    const r = await pool.query(`SELECT id,method,account_name,account_number,owner_label,sms_agent_id,is_active,is_primary FROM payment_accounts WHERE is_active=TRUE ORDER BY is_primary DESC, id ASC`).catch(() => ({ rows: [] }));
+    const list = r.rows.map(a => ({
+      id: a.id,
+      method: a.method,
+      accountName: a.account_name,
+      accountNumber: a.account_number,
+      ownerLabel: a.owner_label || 'Owner',
+      smsAgentId: a.sms_agent_id || null,
+      isPrimary: Boolean(a.is_primary)
+    }));
+    const primaryTelebirr = list.find(a => a.method === 'Telebirr') || { id: null, method: 'Telebirr', accountName: 'Aymen', accountNumber: '0996910607', ownerLabel: 'Owner', isPrimary: true };
+    const primaryCBE = list.find(a => a.method === 'CBE') || { id: null, method: 'CBE', accountName: 'Aymen', accountNumber: '1000562339427', ownerLabel: 'Owner', isPrimary: true };
+    return { list, primaryTelebirr, primaryCBE };
+  });
+}
+
+// ---------------------------------------------------------------- static frontend + modular games + sportsbook + telegram bot
+app.get('/', (_q, res) => res.sendFile(path.join(__dirname, 'homepage.html'), { maxAge: 60 * 1000 }));
+app.get(['/admin', '/betadmin', '/betadmin.html', '/agent', '/agent-admin'], (_q, res) => res.sendFile(path.join(__dirname, 'betadmin.html'), { maxAge: 60 * 1000 }));
+app.get(['/broadcast', '/broadcast.html'], (_q, res) => res.sendFile(path.join(__dirname, 'broadcast.html'), { maxAge: 60 * 1000 }));
+app.get('/homepage.html', (_q, res) => res.sendFile(path.join(__dirname, 'homepage.html'), { maxAge: 60 * 1000 }));
+app.get('/game-bridge.js', (_q, res) => res.sendFile(path.join(__dirname, 'game-bridge.js'), { maxAge: 300 * 1000 }));
+app.get('/demo-players.js', (_q, res) => res.sendFile(path.join(__dirname, 'lib', 'demo-players.js'), { maxAge: 300 * 1000 }));
+app.get('/terms-view.js', (_q, res) => res.sendFile(path.join(__dirname, 'lib', 'terms-content.js'), { maxAge: 300 * 1000 }));
+app.use('/assets', express.static(path.join(__dirname, 'public', 'assets'), { maxAge: '7d' }));
+app.use('/src/assets/images', express.static(path.join(__dirname, 'src', 'assets', 'images'), { maxAge: '7d' }));
+
+// ---------------------------------------------------------------- public
+app.get('/api/ping', (_q, res) => res.json({ status: 'OK', timestamp: Date.now() }));
+app.get('/api/heartbeat', (_q, res) => res.json({ status: 'ALIVE' }));
+app.get('/api/public/config', h(async (_q, res) => {
+  const accs = await loadActivePaymentAccounts();
+  res.json({
+    success: true,
+    welcomeBonus: CONFIG.WELCOME_BONUS,
+    referralBonus: CONFIG.REFERRAL_BONUS,
+    wagerReqMult: CONFIG.WAGER_REQ_MULT,
+    depositOddReq: CONFIG.DEPOSIT_ODD_REQ,
+    depositWagerMult: CONFIG.DEPOSIT_ODD_REQ,
+    firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
+    firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
+    cashbackPercent: CASHBACK.percent,
+    cashbackMinLoss: CASHBACK.minLoss,
+    minBet: CONFIG.MIN_BET,
+    maxBet: CONFIG.MAX_BET,
+    minDep: CONFIG.MIN_DEP,
+    minWth: CONFIG.MIN_WTH,
+    botUsername: ENV.BOT_USERNAME || 'Hulubetethbot',
+    paymentAccounts: accs.list,
+    primaryAccounts: {
+      Telebirr: accs.primaryTelebirr,
+      CBE: accs.primaryCBE
+    }
+  });
+}));
+app.get('/api/cashier/payment-accounts', h(async (_q, res) => {
+  const accs = await loadActivePaymentAccounts();
+  res.json({ success: true, accounts: accs.list, primaryAccounts: { Telebirr: accs.primaryTelebirr, CBE: accs.primaryCBE } });
+}));
+smsVerifier.mountRoutes(app);
+
+app.get('/api/agents', h(async (_q, res) => {
+  const agents = await cache.getOrLoad('agents:list', 60000, async () => {
+    const r = await pool.query('SELECT telegram_username FROM agents');
+    return r.rows;
+  });
+  res.json({ success: true, agents });
+}));
+app.get('/api/user/history', userAuth, limit('uhist', 120, 60e3), h(async (req, res) => {
+  const uid = req.tg.id;
+  const period = normalizePeriod(req.query.period, 'all');
+  const maxAgeHoursRaw = parseInt(req.query.maxAgeHours || '0', 10);
+  const maxAgeHours = Number.isFinite(maxAgeHoursRaw) && maxAgeHoursRaw > 0 ? Math.min(720, maxAgeHoursRaw) : 0;
+  const curKeno = kenoCycleState(Date.now());
+  const kenoSettledNow = curKeno.cycleSec >= 79 ? 1 : 0;
+  const payload = await cache.getOrLoad(`userhist:${uid}:${period}:h${maxAgeHours}:k${curKeno.roundId}_${kenoSettledNow}`, 15000, async () => {
+    const baseMs = periodCutoffMs(period);
+    const hoursMs = maxAgeHours > 0 ? (Date.now() - maxAgeHours * 3600 * 1000) : 0;
+    const cutoff = new Date(Math.max(baseMs, hoursMs));
+    const [casinoRes, sportsRes] = await Promise.all([
+      pool.query(
+        `SELECT bet_id,game_name,bet_amount,multiplier,payout,status,game_data,created_at FROM universal_bets WHERE user_id=$1 AND status<>'IN_FLIGHT' AND created_at>=$2 ORDER BY created_at DESC LIMIT 60`,
+        [uid, cutoff]
+      ).catch(() => ({ rows: [] })),
+      pool.query(
+        `SELECT COALESCE(ticket_id,bet_id) AS bet_id,match_title,market,odds,stake,payout,status,created_at FROM sports_bets WHERE user_id=$1 AND status<>'IN_PLAY' AND created_at>=$2 ORDER BY created_at DESC LIMIT 30`,
+        [uid, cutoff]
+      ).catch(() => ({ rows: [] }))
+    ]);
+
+    const nowMs = Date.now();
+    const casinoItems = casinoRes.rows.reduce((acc, b) => {
+      const gd = parseJson(b.game_data);
+      const bTime = new Date(b.created_at).getTime();
+      if ((b.game_name === 'KenoFast' || b.game_name === 'ClassicKeno') && !kenoSettledNow) {
+        const rid = Number(gd.roundId);
+        if (Number.isFinite(rid) && rid >= curKeno.roundId && (nowMs - bTime) < 180000) {
+          return acc;
+        }
+      }
+      const amount = num(b.bet_amount);
+      const win = num(b.payout);
+      acc.push({
+        betId: b.bet_id,
+        roundId: gd.roundId || b.bet_id,
+        game: b.game_name,
+        betAmount: amount,
+        amount,
+        multiplier: num(b.multiplier),
+        payout: win,
+        win,
+        status: b.status,
+        createdAt: b.created_at,
+        time: bTime,
+        picks: Array.isArray(gd.picks) ? gd.picks : undefined,
+        drawnNumbers: Array.isArray(gd.drawnNumbers) ? gd.drawnNumbers : undefined,
+        hits: gd.hits !== undefined ? Number(gd.hits) : undefined
+      });
+      return acc;
+    }, []);
+
+    const sportsItems = sportsRes.rows.map(s => {
+      const amount = num(s.stake);
+      const win = num(s.payout);
+      return {
+        betId: s.bet_id,
+        roundId: s.bet_id,
+        game: 'Sportsbook',
+        matchTitle: s.match_title,
+        market: s.market,
+        betAmount: amount,
+        amount,
+        multiplier: num(s.odds),
+        payout: win,
+        win,
+        status: s.status,
+        createdAt: s.created_at,
+        time: new Date(s.created_at).getTime()
+      };
+    });
+
+    const combined = [...casinoItems, ...sportsItems].sort((a, b) => b.time - a.time);
+    const summary = buildUserHistorySummary(combined);
+    return {
+      success: true,
+      period,
+      summary,
+      history: combined.slice(0, 40)
+    };
+  });
+  res.json(payload);
+}));
+
+// ---- Bonuses & Live Chat ----
+app.get('/api/bonus/status', userAuth, limit('bonusstat', 240, 60e3), h(async (req, res) => {
+  const uid = req.tg.id;
+  const ur = await pool.query(
+    `SELECT balance,bonus_balance,wager_requirement_left,total_deposited,deposit_odds_left,total_wagered,total_won,cashback_settled_loss,last_spin_at,first_deposit_completed,
+            (SELECT COUNT(*)::int FROM users r WHERE r.referrer_id=$1) AS referral_count
+     FROM users WHERE user_id=$1`,
+    [uid]
+  );
+  if (!ur.rows.length) throw new Biz('User not found', 404);
+  const u = ur.rows[0];
+  const wInfo = computeWithdrawableBalance({
+    balance: u.balance,
+    bonusBalance: u.bonus_balance,
+    wagerRequirementLeft: u.wager_requirement_left,
+    totalDeposited: u.total_deposited,
+    depositOddsLeft: u.deposit_odds_left,
+    firstDepositCompleted: u.first_deposit_completed,
+    depositOddReq: CONFIG.DEPOSIT_ODD_REQ
+  });
+  res.json({
+    success: true,
+    balance: num(u.balance),
+    bonusBalance: num(u.bonus_balance),
+    lockedBonusBalance: wInfo.lockedBonus,
+    withdrawableBalance: wInfo.withdrawableBalance,
+    totalDeposited: num(u.total_deposited),
+    totalWagered: num(u.total_wagered),
+    wagerRequirementLeft: num(u.wager_requirement_left),
+    wagerReqMult: CONFIG.WAGER_REQ_MULT,
+    depositOddReq: wInfo.depositOddReq,
+    depositOddsLeft: wInfo.depositOddsLeft,
+    depositWagerMult: wInfo.depositOddReq,
+    depositWagerLeft: wInfo.depositOddsLeft,
+    firstDepositCompleted: u.first_deposit_completed,
+    firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
+    firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
+    welcomeBonus: CONFIG.WELCOME_BONUS,
+    referralBonus: CONFIG.REFERRAL_BONUS,
+    referralCount: Number(u.referral_count || 0),
+    cashback: computeClaimableCashback({
+      totalWagered: u.total_wagered,
+      totalWon: u.total_won,
+      settledLoss: u.cashback_settled_loss,
+      percent: CASHBACK.percent,
+      minLoss: CASHBACK.minLoss
+    }),
+    spin: {
+      ...getSpinAvailability(u.last_spin_at),
+      slices: SPIN_SLICES.map(s => ({ label: s.label, amount: s.amount }))
+    }
+  });
+}));
+
+app.post('/api/bonus/lucky-spin', userAuth, limit('spin', 20, 60e3), h(async (req, res) => {
+  const uid = req.tg.id;
+  const out = await tx(async c => {
+    const u = await lockUser(c, uid);
+    const avail = getSpinAvailability(u.last_spin_at);
+    if (!avail.canSpin) {
+      throw new Biz('Daily Lucky Spin already claimed. Come back after 24h cooldown.', 429);
+    }
+    const prize = rollSpinPrize();
+    const before = num(u.balance);
+    const after = r2(before + prize.amount);
+    const wagerAdded = prize.amount > 0 ? r2(prize.amount * CONFIG.WAGER_REQ_MULT) : 0;
+
+    if (prize.amount > 0) {
+      await c.query(
+        `UPDATE users SET last_spin_at=NOW(),balance=$1,bonus_balance=bonus_balance+$2,wager_requirement_left=wager_requirement_left+$3 WHERE user_id=$4`,
+        [after, prize.amount, wagerAdded, uid]
+      );
+      const id = newId('SPN');
+      await c.query(
+        `INSERT INTO transactions (txn_id,user_id,type,method,amount,net_amount,status,remarks,processed_by) VALUES ($1,$2,'BONUS','LuckySpin',$3,$3,'APPROVED','Daily Lucky Spin','AUTO')`,
+        [id, uid, prize.amount]
+      );
+      await audit(c, uid, 'LUCKY_SPIN', prize.amount, before, after, id);
+    } else {
+      await c.query(`UPDATE users SET last_spin_at=NOW() WHERE user_id=$1`, [uid]);
+    }
+    return { prize, after, wagerAdded, nextSpinAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() };
+  });
+
+  if (out.prize.amount > 0) vaultAdd({ bonus: out.prize.amount });
+  res.json({
+    success: true,
+    sliceIndex: out.prize.sliceIndex,
+    amount: out.prize.amount,
+    label: out.prize.label,
+    newBalance: out.after,
+    wagerAdded: out.wagerAdded,
+    nextSpinAt: out.nextSpinAt
+  });
+}));
+
+app.post('/api/bonus/claim-cashback', userAuth, limit('claimcb', 15, 60e3), h(async (req, res) => {
+  const uid = req.tg.id;
+  const out = await tx(async c => {
+    const u = await lockUser(c, uid);
+    const calc = computeClaimableCashback({
+      totalWagered: u.total_wagered,
+      totalWon: u.total_won,
+      settledLoss: u.cashback_settled_loss,
+      percent: CASHBACK.percent,
+      minLoss: CASHBACK.minLoss
+    });
+    if (!calc.eligible || calc.cashbackAmount <= 0) {
+      const need = r2(Math.max(0, calc.minLoss - calc.unclaimedLoss));
+      throw new Biz(`Need ${need.toFixed(2)} ETB more net loss to reach minimum ${calc.minLoss} ETB cashback threshold.`);
+    }
+    const cb = calc.cashbackAmount;
+    const wr = r2(cb * CONFIG.WAGER_REQ_MULT);
+    const before = num(u.balance);
+    const after = r2(before + cb);
+    const id = newId('CB');
+    await c.query(
+      `UPDATE users SET balance=$1,bonus_balance=bonus_balance+$2,wager_requirement_left=wager_requirement_left+$3,cashback_settled_loss=$4,last_cashback_at=NOW() WHERE user_id=$5`,
+      [after, cb, wr, calc.totalNetLoss, uid]
+    );
+    await c.query(
+      `INSERT INTO transactions (txn_id,user_id,type,method,amount,net_amount,status,remarks,processed_by) VALUES ($1,$2,'BONUS','Cashback',$3,$3,'APPROVED',$4,'SELF_CLAIM')`,
+      [id, uid, cb, `${calc.percent}% cashback claim (${CONFIG.WAGER_REQ_MULT}x wager)`]
+    );
+    await audit(c, uid, 'CASHBACK_CLAIM', cb, before, after, id);
+    return { cb, wr, after, unclaimedCleared: calc.unclaimedLoss };
+  });
+
+  vaultAdd({ bonus: out.cb });
+  res.json({
+    success: true,
+    cashbackAmount: out.cb,
+    wagerAdded: out.wr,
+    newBalance: out.after,
+    unclaimedLossCleared: out.unclaimedCleared,
+    message: `+${out.cb.toFixed(2)} ETB bonus added (${CONFIG.WAGER_REQ_MULT}x wagering applies)`
+  });
+}));
+
+async function hydrateChatBuffer() {
+  try {
+    await pool.query(`DELETE FROM chat_messages WHERE created_at < NOW() - INTERVAL '2 minutes'`).catch(() => {});
+    const r = await pool.query(`SELECT id,user_id,username,message,created_at FROM chat_messages WHERE created_at >= NOW() - INTERVAL '2 minutes' ORDER BY id DESC LIMIT 30`);
+    chatBuffer.seed(r.rows.reverse().map(m => ({
+      id: m.id,
+      userId: m.user_id,
+      username: m.username || 'Player',
+      message: m.message,
+      createdAt: m.created_at
+    })));
+  } catch (_) {}
+}
+
+setInterval(() => {
+  if (!schemaReady) return;
+  chatBuffer.pruneExpired();
+  pool.query(`DELETE FROM chat_messages WHERE created_at < NOW() - INTERVAL '2 minutes'`).catch(() => {});
+}, 30000).unref();
+
+app.get('/api/chat/messages', limit('chatread', 120, 60e3), h(async (_req, res) => {
+  if (!chatBuffer.isHydrated()) await hydrateChatBuffer();
+  res.json({ success: true, messages: chatBuffer.list() });
+}));
+
+app.post('/api/chat/send', userAuth, limit('chat', 15, 60e3), h(async (req, res) => {
+  const clean = String(req.body?.message || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
+  if (!clean) throw new Biz('Enter a message');
+  const uname = req.tg.name || (req.tg.username ? '@' + req.tg.username : mask(req.tg.id));
+  const r = await pool.query(
+    `INSERT INTO chat_messages (user_id,username,message) VALUES ($1,$2,$3) RETURNING id,user_id,username,message,created_at`,
+    [req.tg.id, uname.slice(0, 48), clean]
+  );
+  chatSendCount += 1;
+  if (chatSendCount % 10 === 0) {
+    pool.query(`DELETE FROM chat_messages WHERE created_at < NOW() - INTERVAL '2 minutes' OR id NOT IN (SELECT id FROM chat_messages ORDER BY id DESC LIMIT 100)`).catch(() => {});
+  }
+  const row = r.rows[0] || { id: Date.now(), user_id: req.tg.id, username: uname, message: clean, created_at: new Date() };
+  const msgObj = {
+    id: row.id,
+    userId: row.user_id,
+    username: row.username,
+    message: row.message,
+    createdAt: row.created_at
+  };
+  chatBuffer.push(msgObj);
+  io.emit('chat:msg', msgObj);
+  res.json({ success: true, msg: msgObj });
+}));
+
+app.get('/api/public/feed', limit('feed', 240, 60e3), h(async (req, res) => {
+  const game = CRASH_GAMES.includes(req.query.game) ? req.query.game : 'JetX';
+  const liveMgr = gameShared?.crashEngine?.rooms?.get(game);
+  const liveCrashes = liveMgr && Array.isArray(liveMgr.room?.history) && liveMgr.room.history.length
+    ? liveMgr.room.history.slice(0, 20).map(x => Number(x.crashPoint)).filter(Number.isFinite)
+    : null;
+  const payload = await cache.getOrLoad(`feed:${game}`, 5000, async () => {
+    const [w, c] = await Promise.all([
+      pool.query(`SELECT username,game_name,payout,multiplier FROM universal_bets WHERE status='WON' AND payout>=100 ORDER BY created_at DESC LIMIT 15`),
+      liveCrashes ? Promise.resolve({ rows: [] }) : pool.query(`SELECT game_data FROM universal_bets WHERE game_name=$1 AND status IN ('WON','LOST') ORDER BY created_at DESC LIMIT 30`, [game])
+    ]);
+    let crashes = liveCrashes || [];
+    if (!crashes.length) {
+      const seen = new Set();
+      for (const r of c.rows) { const g = parseJson(r.game_data); if (g.roundId && !seen.has(g.roundId)) { seen.add(g.roundId); crashes.push(g.crashPoint); } if (crashes.length >= 15) break; }
+    }
+    return { success: true, wins: w.rows.map(r => ({ user: mask(r.username), game: r.game_name, win: num(r.payout), mult: num(r.multiplier) })), crashes };
+  });
+  if (liveCrashes && liveCrashes.length) {
+    return res.json({ ...payload, crashes: liveCrashes });
+  }
+  res.json(payload);
+}));
+
+app.get('/api/public/best-wins', limit('bestwins', 120, 60e3), h(async (_req, res) => {
+  const payload = await cache.getOrLoad('public:best-wins', 60000, async () => {
+    const [gRes, rRes, sRes, wRes] = await Promise.all([
+      pool.query(`SELECT game_name,
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day') AS b1,
+        COUNT(*) FILTER (WHERE status='WON' AND created_at >= NOW() - INTERVAL '1 day') AS w1,
+        COALESCE(SUM(bet_amount) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day'), 0) AS wag1,
+        COALESCE(SUM(payout) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day'), 0) AS pay1,
+        COALESCE(MAX(payout) FILTER (WHERE status='WON' AND created_at >= NOW() - INTERVAL '1 day'), 0) AS maxp1,
+        COALESCE(MAX(multiplier) FILTER (WHERE status='WON' AND created_at >= NOW() - INTERVAL '1 day'), 0) AS maxm1,
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days') AS b7,
+        COUNT(*) FILTER (WHERE status='WON' AND created_at >= NOW() - INTERVAL '7 days') AS w7,
+        COALESCE(SUM(bet_amount) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days'), 0) AS wag7,
+        COALESCE(SUM(payout) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days'), 0) AS pay7,
+        COALESCE(MAX(payout) FILTER (WHERE status='WON' AND created_at >= NOW() - INTERVAL '7 days'), 0) AS maxp7,
+        COALESCE(MAX(multiplier) FILTER (WHERE status='WON' AND created_at >= NOW() - INTERVAL '7 days'), 0) AS maxm7,
+        COUNT(*) AS b30,
+        COUNT(*) FILTER (WHERE status='WON') AS w30,
+        COALESCE(SUM(bet_amount), 0) AS wag30,
+        COALESCE(SUM(payout), 0) AS pay30,
+        COALESCE(MAX(payout) FILTER (WHERE status='WON'), 0) AS maxp30,
+        COALESCE(MAX(multiplier) FILTER (WHERE status='WON'), 0) AS maxm30
+        FROM universal_bets WHERE status IN ('WON','LOST') AND created_at >= NOW() - INTERVAL '30 days' GROUP BY game_name`
+      ).catch(() => ({ rows: [] })),
+      pool.query(`SELECT game_name,
+        COALESCE(SUM(total_bets) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '1 day'), 0) AS b1,
+        COALESCE(SUM(won_bets) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '1 day'), 0) AS w1,
+        COALESCE(SUM(total_wagered) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '1 day'), 0) AS wag1,
+        COALESCE(SUM(total_payout) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '1 day'), 0) AS pay1,
+        COALESCE(SUM(total_bets) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '7 days'), 0) AS b7,
+        COALESCE(SUM(won_bets) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '7 days'), 0) AS w7,
+        COALESCE(SUM(total_wagered) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '7 days'), 0) AS wag7,
+        COALESCE(SUM(total_payout) FILTER (WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '7 days'), 0) AS pay7,
+        COALESCE(SUM(total_bets), 0) AS b30,
+        COALESCE(SUM(won_bets), 0) AS w30,
+        COALESCE(SUM(total_wagered), 0) AS wag30,
+        COALESCE(SUM(total_payout), 0) AS pay30
+        FROM game_12h_reports WHERE COALESCE(period_end, created_at) >= NOW() - INTERVAL '30 days' GROUP BY game_name`
+      ).catch(() => ({ rows: [] })),
+      pool.query(`SELECT
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day') AS b1,
+        COUNT(*) FILTER (WHERE status IN ('WON','CASHED_OUT') AND created_at >= NOW() - INTERVAL '1 day') AS w1,
+        COALESCE(SUM(stake) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day'), 0) AS wag1,
+        COALESCE(SUM(payout) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day'), 0) AS pay1,
+        COALESCE(MAX(payout) FILTER (WHERE status IN ('WON','CASHED_OUT') AND created_at >= NOW() - INTERVAL '1 day'), 0) AS maxp1,
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days') AS b7,
+        COUNT(*) FILTER (WHERE status IN ('WON','CASHED_OUT') AND created_at >= NOW() - INTERVAL '7 days') AS w7,
+        COALESCE(SUM(stake) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days'), 0) AS wag7,
+        COALESCE(SUM(payout) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days'), 0) AS pay7,
+        COALESCE(MAX(payout) FILTER (WHERE status IN ('WON','CASHED_OUT') AND created_at >= NOW() - INTERVAL '7 days'), 0) AS maxp7,
+        COUNT(*) AS b30,
+        COUNT(*) FILTER (WHERE status IN ('WON','CASHED_OUT')) AS w30,
+        COALESCE(SUM(stake), 0) AS wag30,
+        COALESCE(SUM(payout), 0) AS pay30,
+        COALESCE(MAX(payout) FILTER (WHERE status IN ('WON','CASHED_OUT')), 0) AS maxp30
+        FROM sports_bets WHERE status IN ('WON','LOST','CASHED_OUT') AND created_at >= NOW() - INTERVAL '30 days'`
+      ).catch(() => ({ rows: [] })),
+      pool.query(
+        `SELECT username,game_name,bet_amount,multiplier,payout,created_at FROM universal_bets WHERE status='WON' AND payout>0 AND created_at>=NOW()-INTERVAL '30 days' ORDER BY payout DESC,created_at DESC LIMIT 24`
+      ).catch(() => ({ rows: [] }))
+    ]);
+    return {
+      success: true,
+      cachedAt: Date.now(),
+      ttlSeconds: 60,
+      periods: applyBestWinsShowcaseBaseline(buildBestWinsPeriods({
+        gameRows: gRes.rows,
+        reportRows: rRes.rows,
+        sportsSummary: sRes.rows[0] || null,
+        topWinRows: wRes.rows,
+        maskFn: mask
+      }))
+    };
+  });
+  res.set('Cache-Control', 'public, max-age=30');
+  res.json(payload);
+}));
+
+// ---------------------------------------------------------------- 1. user init (1 pooled SELECT fast-path for existing users; TX only on registration)
+const initHandler = h(async (req, res) => {
+  const { id, username, name } = req.tg;
+  const existing = await pool.query('SELECT * FROM users WHERE user_id=$1', [id]);
+  if (existing.rows.length) {
+    return res.json(userView(existing.rows[0], false));
+  }
+
+  const refRaw = String(req.query.refId || req.body?.refId || '').trim().slice(0, 64);
+  const out = await tx(async c => {
+    let ref = '';
+    if (refRaw && refRaw !== id) { const r = await c.query('SELECT 1 FROM users WHERE user_id=$1', [refRaw]); if (r.rows.length) ref = refRaw; }
+    const wr = r2(CONFIG.WELCOME_BONUS * CONFIG.WAGER_REQ_MULT);
+    const ins = await c.query(
+      `INSERT INTO users (user_id,telegram_username,full_name,balance,bonus_balance,wager_requirement_left,referrer_id)
+       VALUES ($1,$2,$3,$4,$4,$5,$6) ON CONFLICT (user_id) DO NOTHING RETURNING *`,
+      [id, username || 'player', name, CONFIG.WELCOME_BONUS, wr, ref]);
+    if (ins.rows.length) {
+      await audit(c, id, 'WELCOME_BONUS', CONFIG.WELCOME_BONUS, 0, CONFIG.WELCOME_BONUS, 'WELCOME');
+      return { u: ins.rows[0], isNew: true };
+    }
+    return { u: (await c.query('SELECT * FROM users WHERE user_id=$1', [id])).rows[0], isNew: false };
+  });
+  if (out.isNew) {
+    vaultAdd({ bonus: CONFIG.WELCOME_BONUS });
+    cacheInvalidate('admin:dashboard');
+  }
+  res.json(userView(out.u, out.isNew));
+});
+app.get('/api/user/init', userAuth, limit('init', 300, 60e3), initHandler);
+app.post('/api/user/init', userAuth, limit('init', 300, 60e3), initHandler);
+
+// Shared context passed into every game module, Sportsbook & Telegram Bot
+const appCtx = {
+  pool, io, CONFIG, Biz, h, tx, audit, lockUser, validWager,
+  newId, mask, parseJson, vaultAdd, userAuth, admin, alog, notify, limit, flights, r2, num, parseInitData,
+  cache, cacheInvalidate
+};
+const { shared: gameShared, settleAllStale } = mountAllGames(app, appCtx, __dirname);
+const sportsbook = registerSportsbook(app, appCtx);
+registerTelegramBot(app, { pool, env: ENV, config: CONFIG, notify });
+registerBroadcastRoutes(app, { pool, env: ENV, admin, h, Biz, alog });
+
+// Safety net: settle rounds whose player disappeared + enforce 12-hour audit & retention cleanup
+async function expireDeposits() {
+  await pool.query(`UPDATE transactions SET status='FAILED',bank_txn_id=NULL,remarks='Verification timed out',updated_at=NOW() WHERE type='DEPOSIT' AND status='VERIFYING' AND created_at < NOW() - INTERVAL '5 minutes'`).catch(() => {});
+  const r = await pool.query(`UPDATE transactions SET status='EXPIRED',remarks='Expired: not confirmed in time',updated_at=NOW() WHERE type='DEPOSIT' AND status='PENDING' AND created_at < NOW() - ($1 || ' hours')::interval`, [String(CONFIG.DEP_EXPIRE_HOURS)]);
+  if (r.rowCount) console.log(`Expired ${r.rowCount} stale deposit requests`);
+}
+async function closeLegacyRounds() {
+  const r = await pool.query(`UPDATE universal_bets SET status='LOST',house_profit=bet_amount WHERE status='IN_FLIGHT' AND flight_start IS NULL`);
+  if (r.rowCount) console.log(`Closed ${r.rowCount} legacy stuck rounds`);
+}
+setInterval(async () => {
+  if (!schemaReady) return;
+  try {
+    await expireDeposits();
+    await settleAllStale();
+    const r = await pool.query(`SELECT bet_id,user_id FROM universal_bets WHERE status='IN_FLIGHT' AND game_name=ANY($1) AND flight_start < NOW() - INTERVAL '5 minutes' LIMIT 100`, [CRASH_GAMES]);
+    for (const b of r.rows) {
+      try { const vd = await tx(async c => { const v = []; await gameShared.resolveCrash(c, b.bet_id, b.user_id, { vd: v }); return v; }); vd.forEach(vaultAdd); }
+      catch (e) { console.error('sweep', e.message); }
+    }
+    for (const [k, f] of flights) if (Date.now() - f.start > 600e3) flights.delete(k);
+  } catch (e) { console.error('sweeper:', e.message); }
+}, 120e3).unref();
+
+// Periodic 12-hour audit & purge every 30 minutes (guarantees no raw game/audit rows stay past 12h)
+setInterval(() => {
+  if (!schemaReady) return;
+  runTwelveHourAuditAndPrune(pool).then(res => {
+    if (res.purgedBets || res.purgedAuditLogs) {
+      console.log(`12h Audit Rollup: ${res.reportsCreated} game summaries, purged ${res.purgedBets} bets & ${res.purgedAuditLogs} audit logs`);
+    }
+  }).catch(e => console.error('12h audit error:', e.message));
+}, 30 * 60e3).unref();
+
+// ---------------------------------------------------------------- 3. cashier
+async function resolveTargetAccount(method, accountId) {
+  const accs = await loadActivePaymentAccounts();
+  const idNum = parseInt(accountId, 10);
+  if (Number.isInteger(idNum)) {
+    const exact = accs.list.find(a => a.id === idNum && a.method === method);
+    if (exact) return exact;
+  }
+  return method === 'CBE' ? accs.primaryCBE : accs.primaryTelebirr;
+}
+
+app.post('/api/cashier/deposit', userAuth, limit('dep', 20, 60e3), h(async (req, res) => {
+  const amt = r2(req.body.amount), method = PAY_METHODS.includes(req.body.method) ? req.body.method : 'Telebirr';
+  const targetAcc = await resolveTargetAccount(method, req.body.accountId);
+  const agentRaw = String(req.body.agentAssigned || targetAcc?.ownerLabel || AGENTS[0]).trim().slice(0, 64);
+  const agent = agentRaw || AGENTS[0];
+  const ref = String(req.body.bankRef || '').trim().toUpperCase() || null;
+  if (!(amt >= CONFIG.MIN_DEP && amt <= CONFIG.MAX_DEP)) throw new Biz(`Deposit must be between ${CONFIG.MIN_DEP} and ${CONFIG.MAX_DEP} ETB`);
+  if (ref && !/^[A-Za-z0-9]{6,30}$/.test(ref)) throw new Biz('Payment reference must be 6-30 letters/numbers');
+  const u = await pool.query('SELECT status FROM users WHERE user_id=$1', [req.tg.id]);
+  if (!u.rows.length) throw new Biz('User not found', 404);
+  if (['banned', 'suspended'].includes(String(u.rows[0].status).toLowerCase())) throw new Biz('Account is restricted. Contact support.', 403);
+  const p = await pool.query(`SELECT COUNT(*) n FROM transactions WHERE user_id=$1 AND type='DEPOSIT' AND status='PENDING'`, [req.tg.id]);
+  if (Number(p.rows[0].n) >= 5) throw new Biz('You have too many pending deposits. Wait for the cashier or cancel one.');
+  const id = newId('DEP');
+  await pool.query(
+    `INSERT INTO transactions (txn_id,user_id,username,type,method,amount,net_amount,agent_assigned,bank_txn_id,target_account_id,target_account_name,target_account_number,status,remarks)
+     VALUES ($1,$2,$3,'DEPOSIT',$4,$5,$5,$6,$7,$8,$9,$10,'PENDING','Pending cashier verification')`,
+    [id, req.tg.id, req.tg.username || 'player', method, amt, agent, ref, targetAcc?.id || null, targetAcc?.accountName || '', targetAcc?.accountNumber || '']
+  ); // reused reference -> 409
+  cacheInvalidate('admin:dashboard');
+  notifyAdmins(`NEW DEPOSIT ${id}\n${fmt(amt)} ETB via ${method} (${targetAcc?.accountName || ''} · ${agent})\nPlayer: @${req.tg.username || '-'} (${req.tg.id})${ref ? '\nRef: ' + ref : ''}`);
+  res.json({ success: true, txnId: id, agent, targetAccount: targetAcc });
+}));
+
+app.post('/api/cashier/verify-deposit', userAuth, limit('verify', 30, 600e3), h(async (req, res) => {
+  const method = PAY_METHODS.includes(req.body.method) ? req.body.method : 'Telebirr';
+  const targetAcc = await resolveTargetAccount(method, req.body.accountId);
+  const rawInput = String(req.body.ref || '').trim();
+  const extracted = extractPaymentRef(rawInput);
+  if (!extracted) {
+    throw new Biz('Reference not found. Paste the reference, link, or full SMS.', 400, { status: 'InvalidReference', retryable: false });
+  }
+  const raw = extracted.ref;
+  const ref = extracted.type === 'v2' ? raw : raw.toUpperCase(); // v2 is case-sensitive: never change its case
+  const amt = r2(req.body.amount), uid = req.tg.id;
+  if (!(amt >= CONFIG.MIN_DEP && amt <= CONFIG.MAX_DEP)) {
+    throw new Biz(`Deposit must be between ${CONFIG.MIN_DEP} and ${CONFIG.MAX_DEP} ETB`, 400, { status: 'InvalidAmount', retryable: false });
+  }
+  if (USE_EXTERNAL_VERIFI && !ENV.VERIFI_TOKEN) throw new Biz('Automatic verification is not available right now. Use "Send Deposit Request".', 503);
+  const u = await pool.query('SELECT status FROM users WHERE user_id=$1', [uid]);
+  if (!u.rows.length) throw new Biz('User not found', 404);
+  if (['banned', 'suspended'].includes(String(u.rows[0].status).toLowerCase())) throw new Biz('Account is restricted. Contact support.', 403);
+  const fails = await pool.query(`SELECT COUNT(*) n FROM transactions WHERE user_id=$1 AND type='DEPOSIT' AND status='FAILED' AND created_at > NOW() - INTERVAL '1 hour'`, [uid]);
+  if (Number(fails.rows[0].n) >= 8) throw new Biz('Too many failed verifications. Try again in an hour or contact support.', 429);
+
+  // Reserve the reference BEFORE asking the gateway: the unique index guarantees one claim per payment, even with parallel requests.
+  let id = newId('DEP');
+  let existedAsPending = false;
+  const initialAgent = targetAcc?.ownerLabel || 'Owner';
+  try {
+    await pool.query(
+      `INSERT INTO transactions (txn_id,user_id,username,type,method,amount,net_amount,agent_assigned,bank_txn_id,target_account_id,target_account_name,target_account_number,status,remarks,processed_by)
+       VALUES ($1,$2,$3,'DEPOSIT',$4,$5,$5,$6,$7,$8,$9,$10,'VERIFYING','Checking payment','AUTO')`,
+      [id, uid, req.tg.username || 'player', method, amt, initialAgent, ref, targetAcc?.id || null, targetAcc?.accountName || '', targetAcc?.accountNumber || '']
+    );
+  } catch (e) {
+    if (e.code !== '23505') throw e;
+    const ex = (await pool.query(`SELECT txn_id,user_id,status FROM transactions WHERE bank_txn_id=$1`, [ref])).rows[0];   // his own pending request with this reference: use it
+    if (!ex || ex.user_id !== uid || ex.status !== 'PENDING') {
+      throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+    }
+    const up = await pool.query(`UPDATE transactions SET status='VERIFYING',amount=$1,net_amount=$1,method=$2,agent_assigned=$4,remarks='Checking payment',processed_by='AUTO' WHERE txn_id=$3 AND status='PENDING'`, [amt, method, ex.txn_id, initialAgent]);
+    if (!up.rowCount) throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+    id = ex.txn_id;
+    existedAsPending = true;
+  }
+  const release = (why) => pool.query(`UPDATE transactions SET status='FAILED',bank_txn_id=NULL,remarks=$1,updated_at=NOW() WHERE txn_id=$2 AND status='VERIFYING'`, [why, id]).catch(() => {});
+  const releasePending = (why) => existedAsPending
+    ? pool.query(`UPDATE transactions SET status='PENDING',remarks=$1,processed_by=NULL,updated_at=NOW() WHERE txn_id=$2 AND status='VERIFYING'`, [why, id]).catch(() => {})
+    : pool.query(`DELETE FROM transactions WHERE txn_id=$1 AND status='VERIFYING'`, [id]).catch(() => {});
+
+  let g;
+  try { g = await verifyWithGateway(raw, amt, { userId: uid, username: req.tg.username || req.tg.name || uid, txnId: id }); }
+  catch (e) { await release('Gateway unreachable'); if (e instanceof Biz) throw e; throw new Biz('Could not reach the payment checker. Please try again in a minute.', 503); }
+  if (!gatewayVerified(g.body)) {
+    const st = String(g.body?.status || '');
+    const stLow = st.toLowerCase();
+    if (stLow === 'alreadyused') {
+      await release('Reference already claimed in SMS ledger');
+      throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+    }
+    if (stLow === 'invalid_transaction_type') {
+      await release('Invalid transaction type (ATM/Airtime/Bill)');
+      throw new Biz('This transaction is an ATM, Airtime, or Bill payment and cannot be used for deposits.', 400, { status: 'Invalid_Transaction_Type', retryable: false });
+    }
+    if (stLow === 'invalidamount') {
+      const actual = Number(g.body?.actual);
+      const msg = Number.isFinite(actual)
+        ? `The payment amount (${actual} ETB) does not match the amount you entered.`
+        : 'The payment amount does not match the amount you entered.';
+      await release(Number.isFinite(actual) ? `Amount differs (${actual})` : 'Amount differs');
+      throw new Biz(msg, 400, { status: 'InvalidAmount', retryable: false });
+    }
+    if (stLow === 'resolving') {
+      await releasePending('CBE receipt resolving');
+      throw new Biz('CBE receipt is still resolving its FT number. Retrying automatically...', 404, { status: 'Resolving', retryable: true });
+    }
+    if (stLow === 'pending') {
+      await releasePending('Payment pending confirmation');
+      throw new Biz('Payment is still pending confirmation. Retrying automatically...', 404, { status: 'Pending', retryable: true });
+    }
+    await release('Payment not found');
+    throw new Biz('Payment not found yet. Check the reference and amount, wait a minute and try again.', 404, { status: st || 'NotFound', retryable: false });
+  }
+  const gAmt = gatewayAmount(g.body);
+  if (gAmt !== null && Math.abs(gAmt - amt) > 0.01) {
+    await release(`Amount differs (${gAmt})`);
+    throw new Biz(`The payment amount (${gAmt} ETB) does not match the amount you entered.`, 400, { status: 'InvalidAmount', retryable: false });
+  }
+
+  const verifiedAgent = String(g.body?.agent_name || g.body?.agent || initialAgent || 'Owner').slice(0, 64);
+  const returnedRef = String(g.body?.ref_no || '').trim().toUpperCase();
+  const finalBankRef = returnedRef || ref;
+
+  if (amt > AUTO_DEP_MAX) {
+    try {
+      await tx(async c => {
+        if (finalBankRef !== ref) {
+          const dup = await c.query(`SELECT txn_id FROM transactions WHERE bank_txn_id=$1 AND txn_id<>$2`, [finalBankRef, id]);
+          if (dup.rows.length) throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+        }
+        await c.query(`UPDATE transactions SET status='PENDING',agent_assigned=$2,bank_txn_id=$3,remarks='Verified by gateway, waiting for cashier (large amount)',updated_at=NOW() WHERE txn_id=$1 AND status='VERIFYING'`, [id, verifiedAgent, finalBankRef]);
+      });
+    } catch (e) {
+      if (e.code === '23505' || (e instanceof Biz && e.code === 409)) {
+        await release('Duplicate reference after gateway verification');
+        throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+      }
+      throw e;
+    }
+    notifyAdmins(`VERIFIED DEPOSIT NEEDS APPROVAL ${id}\n${fmt(amt)} ETB via ${method} (${verifiedAgent}), ref ${finalBankRef}\nPlayer: @${req.tg.username || '-'} (${uid})`);
+    return res.json({ success: true, pending: true, txnId: id, refNo: finalBankRef, agent: verifiedAgent, message: 'Payment verified. Large deposits are approved by the cashier shortly.' });
+  }
+
+  let out;
+  try {
+    out = await tx(async c => {
+      const t = (await c.query(`SELECT * FROM transactions WHERE txn_id=$1 AND status='VERIFYING' FOR UPDATE`, [id])).rows[0];
+      if (!t) throw new Biz('This deposit was already processed', 409, { status: 'AlreadyUsed', retryable: false });
+      if (finalBankRef !== ref) {
+        const dup = await c.query(`SELECT txn_id FROM transactions WHERE bank_txn_id=$1 AND txn_id<>$2`, [finalBankRef, id]);
+        if (dup.rows.length) throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+      }
+      const dep = await applyDepositCredit(c, uid, amt, id, 'DEPOSIT_AUTO', 'AUTO');
+      await c.query(`UPDATE transactions SET status='APPROVED',agent_assigned=$2,bank_txn_id=$3,remarks='Auto-verified by gateway',processed_by='AUTO',updated_at=NOW() WHERE txn_id=$1`, [id, verifiedAgent, finalBankRef]);
+      return dep;
+    });
+  } catch (e) {
+    if (e.code === '23505' || (e instanceof Biz && e.code === 409)) {
+      await release('Duplicate reference after gateway verification');
+      throw new Biz('This payment reference was already used.', 409, { status: 'AlreadyUsed', retryable: false });
+    }
+    throw e;
+  }
+  if (out.bonusAmt > 0) vaultAdd({ bonus: out.bonusAmt });
+  cacheInvalidate('admin:dashboard');
+  res.json({
+    success: true,
+    txnId: id,
+    refNo: finalBankRef,
+    credited: amt,
+    agent: verifiedAgent,
+    bonusAwarded: out.bonusAmt,
+    bonusWagerReq: out.bonusWr,
+    newBalance: out.after,
+    message: out.bonusAmt > 0
+      ? `Deposit of ${fmt(amt)} ETB verified + ${fmt(out.bonusAmt)} ETB (${out.pct}% First Deposit Bonus, ${CONFIG.WAGER_REQ_MULT}x wager) credited!`
+      : `Deposit of ${fmt(amt)} ETB verified and added to your balance.`
+  });
+}));
+
+// Player cancels his own PENDING request (a cancelled withdrawal is refunded)
+app.post('/api/cashier/cancel', userAuth, limit('cancel', 20, 60e3), h(async (req, res) => {
+  const id = String(req.body.txnId || '');
+  const out = await tx(async c => {
+    const t = (await c.query(`SELECT * FROM transactions WHERE txn_id=$1 AND user_id=$2 AND type IN ('DEPOSIT','WITHDRAWAL') AND status='PENDING' FOR UPDATE`, [id, req.tg.id])).rows[0];
+    if (!t) throw new Biz('Request not found or already processed');
+    let newBal = null;
+    if (t.type === 'WITHDRAWAL') {
+      const u = await lockUser(c, req.tg.id), before = num(u.balance), amt = num(t.amount);
+      newBal = r2(before + amt);
+      await c.query('UPDATE users SET balance=$1 WHERE user_id=$2', [newBal, req.tg.id]);
+      await audit(c, req.tg.id, 'WITHDRAWAL_CANCEL', amt, before, newBal, id);
+    }
+    await c.query(`UPDATE transactions SET status='CANCELLED',remarks='Cancelled by player',updated_at=NOW() WHERE txn_id=$1`, [id]);
+    return { type: t.type, newBal };
+  });
+  cacheInvalidate('admin:dashboard');
+  res.json({ success: true, type: out.type, newBalance: out.newBal, message: out.type === 'WITHDRAWAL' ? 'Withdrawal cancelled and refunded' : 'Deposit request cancelled' });
+}));
+
+app.get('/api/cashier/history', userAuth, limit('hist', 180, 60e3), h(async (req, res) => {
+  const r = await pool.query(`SELECT txn_id,type,method,amount,status,remarks,created_at FROM transactions
+    WHERE user_id=$1 AND type IN ('DEPOSIT','WITHDRAWAL') ORDER BY created_at DESC LIMIT 30`, [req.tg.id]);
+  res.json({ success: true, items: r.rows.map(t => ({ id: t.txn_id, type: t.type, method: t.method, amount: num(t.amount),
+    status: String(t.status).toLowerCase(), note: String(t.status).toUpperCase() === 'REJECTED' ? (t.remarks || '') : '', at: t.created_at })) });
+}));
+
+app.post('/api/cashier/withdraw', userAuth, limit('wd', 10, 60e3), h(async (req, res) => {
+  const amt = r2(req.body.amount), acc = String(req.body.accountNumber || '').trim(), method = PAY_METHODS.includes(req.body.method) ? req.body.method : 'Telebirr';
+  const firstName = String(req.body.firstName || req.body.customerName || req.body.recipientName || '').trim().slice(0, 120);
+  if (!(amt >= CONFIG.MIN_WTH && amt <= CONFIG.MAX_WTH)) throw new Biz(`Withdrawal must be between ${CONFIG.MIN_WTH} and ${CONFIG.MAX_WTH} ETB`);
+  if (firstName.length < 2) throw new Biz('Enter recipient first name (min 2 letters) for Telebirr / CBE payout');
+  if (!/^[0-9+\-\s]{8,20}$/.test(acc)) throw new Biz('Enter a valid phone / account number');
+  const out = await tx(async c => {
+    const u = await lockUser(c, req.tg.id), bal = num(u.balance);
+    const fd = await checkUserFirstDeposit(c, req.tg.id, u);
+    if (!fd.ok) throw new Biz(FIRST_DEPOSIT_REQUIRED_MSG, 400, { code: 'FIRST_DEPOSIT_REQUIRED' });
+    const check = evaluateWithdrawalEligibility({
+      amount: amt,
+      balance: bal,
+      bonusBalance: u.bonus_balance,
+      wagerRequirementLeft: u.wager_requirement_left,
+      totalDeposited: u.total_deposited,
+      depositOddsLeft: u.deposit_odds_left,
+      firstDepositCompleted: u.first_deposit_completed,
+      bonusWagerMult: CONFIG.WAGER_REQ_MULT,
+      depositOddReq: CONFIG.DEPOSIT_ODD_REQ
+    });
+    if (!check.allowed) throw new Biz(check.reason);
+    const inflight = await c.query(`SELECT 1 FROM universal_bets WHERE user_id=$1 AND status='IN_FLIGHT' AND flight_start > NOW() - INTERVAL '6 minutes' LIMIT 1`, [req.tg.id]);
+    if (inflight.rows.length) throw new Biz('Finish your running game round first');
+    const pend = await c.query(`SELECT COUNT(*) n FROM transactions WHERE user_id=$1 AND type='WITHDRAWAL' AND status='PENDING'`, [req.tg.id]);
+    if (Number(pend.rows[0].n) >= CONFIG.MAX_PENDING_WTH) throw new Biz('You already have a pending withdrawal. Wait for it or cancel it.');
+    const day = await c.query(`SELECT COALESCE(SUM(amount),0) s,COUNT(*) n FROM transactions WHERE user_id=$1 AND type='WITHDRAWAL' AND status IN ('PENDING','APPROVED') AND created_at>=NOW()-INTERVAL '24 hours'`, [req.tg.id]);
+    if (num(day.rows[0].s) + amt > CONFIG.DAILY_WTH_LIMIT) throw new Biz(`Daily withdrawal limit is ${CONFIG.DAILY_WTH_LIMIT} ETB`);
+    const prior = await c.query(`SELECT COUNT(*) n FROM transactions WHERE user_id=$1 AND type='WITHDRAWAL' AND status='APPROVED'`, [req.tg.id]);
+    const flags = [Number(prior.rows[0].n) === 0 ? 'FIRST WITHDRAWAL' : '', amt >= CONFIG.REVIEW_AMOUNT ? 'LARGE AMOUNT' : ''].filter(Boolean);
+    const note = 'Awaiting admin payout' + (flags.length ? ' | REVIEW: ' + flags.join(', ') : '');
+    const newBal = r2(bal - amt), id = newId('WTH');
+    await c.query('UPDATE users SET balance=$1 WHERE user_id=$2', [newBal, req.tg.id]);
+    await c.query(`INSERT INTO transactions (txn_id,user_id,username,type,method,amount,net_amount,bank_txn_id,sender_account,recipient_name,status,remarks)
+      VALUES ($1,$2,$3,'WITHDRAWAL',$4,$5,$5,NULL,$6,$7,'PENDING',$8)`, [id, req.tg.id, u.telegram_username, method, amt, acc, firstName, note]);
+    await audit(c, req.tg.id, 'WITHDRAWAL_HOLD', amt, bal, newBal, id);
+    return { id, newBal, note, uname: u.telegram_username, firstName };
+  });
+  cacheInvalidate('admin:dashboard');
+  notifyAdmins(`NEW WITHDRAWAL ${out.id}\n${fmt(amt)} ETB via ${method} to ${acc}\nName: ${out.firstName}\nPlayer: @${out.uname || '-'} (${req.tg.id})${out.note.includes('REVIEW') ? '\n' + out.note.split('| ')[1] : ''}`);
+  res.json({ success: true, txnId: out.id, recipientName: out.firstName, newBalance: out.newBal });
+}));
+
+app.post('/api/promo/redeem', userAuth, limit('promo', 10, 60e3), h(async (req, res) => {
+  const code = String(req.body.code || '').trim().toUpperCase().slice(0, 40);
+  if (!code) throw new Biz('Enter a promo code');
+  const out = await tx(async c => {
+    const u = await lockUser(c, req.tg.id);
+    const p = (await c.query(`SELECT * FROM promo_codes WHERE code=$1 AND LOWER(COALESCE(is_active::text,'false')) IN ('true','t','1','yes') FOR UPDATE`, [code])).rows[0];
+    if (!p) throw new Biz('Invalid or expired promo code', 404);
+    if (p.times_used >= p.max_uses) throw new Biz('Promo code limit reached');
+    if ((await c.query('SELECT 1 FROM promo_redemptions WHERE user_id=$1 AND code=$2', [req.tg.id, code])).rows.length) throw new Biz('You already claimed this promo code');
+    const bonus = num(p.bonus_amount), wr = r2(bonus * CONFIG.WAGER_REQ_MULT), before = num(u.balance), after = r2(before + bonus);
+    await c.query('UPDATE users SET balance=$1,bonus_balance=bonus_balance+$2,wager_requirement_left=wager_requirement_left+$3 WHERE user_id=$4', [after, bonus, wr, req.tg.id]);
+    await c.query('INSERT INTO promo_redemptions (user_id,code,amount_awarded) VALUES ($1,$2,$3)', [req.tg.id, code, bonus]);
+    await c.query('UPDATE promo_codes SET times_used=times_used+1 WHERE code=$1', [code]);
+    await audit(c, req.tg.id, 'PROMO_CLAIM', bonus, before, after, code);
+    return { bonus, wr, after };
+  });
+  res.json({ success: true, awarded: out.bonus, message: `+${out.bonus.toFixed(2)} ETB added (wager ${out.wr} ETB to withdraw)`, newBalance: out.after });
+}));
+
+// ---------------------------------------------------------------- 4. admin
+async function applyDepositCredit(c, uid, amt, refId, auditAction, actor) {
+  const usr = (await c.query('SELECT * FROM users WHERE user_id=$1 FOR UPDATE', [uid])).rows[0];
+  if (!usr) throw new Biz('User not found', 404);
+  const before = num(usr.balance);
+  const first = usr.first_deposit_completed !== 'YES';
+  const fdb = computeFirstDepositBonus({
+    amount: amt,
+    isFirstDeposit: first,
+    minAmount: CONFIG.FIRST_DEP_BONUS_MIN,
+    percent: CONFIG.FIRST_DEP_BONUS_PCT,
+    wagerMult: CONFIG.WAGER_REQ_MULT
+  });
+  const afterDep = r2(before + amt);
+  const after = r2(afterDep + fdb.bonusAmount);
+  await c.query(
+    `UPDATE users SET balance=$1,total_deposited=total_deposited+$2,first_deposit_completed='YES',bonus_balance=bonus_balance+$3,wager_requirement_left=wager_requirement_left+$4,deposit_odds_left=$5 WHERE user_id=$6`,
+    [after, amt, fdb.bonusAmount, fdb.wagerAdded, CONFIG.DEPOSIT_ODD_REQ, uid]
+  );
+  await audit(c, uid, auditAction, amt, before, afterDep, refId);
+  if (fdb.bonusAmount > 0) {
+    const bId = newId('FDB');
+    await c.query(
+      `INSERT INTO transactions (txn_id,user_id,type,method,amount,net_amount,status,remarks,processed_by) VALUES ($1,$2,'BONUS','FirstDepositBonus',$3,$3,'APPROVED',$4,$5)`,
+      [bId, uid, fdb.bonusAmount, `First Deposit ${fdb.percent}% Bonus (${CONFIG.WAGER_REQ_MULT}x wager)`, actor]
+    );
+    await audit(c, uid, 'FIRST_DEPOSIT_BONUS', fdb.bonusAmount, afterDep, after, bId);
+  }
+  if (first && amt >= CONFIG.MIN_FIRST_DEP) await creditReferral(c, uid);
+  return { before, after, first, bonusAmt: fdb.bonusAmount, bonusWr: fdb.wagerAdded, pct: fdb.percent };
+}
+
+async function creditReferral(c, uid) {
+  const u = (await c.query('SELECT referrer_id,referral_paid FROM users WHERE user_id=$1', [uid])).rows[0];
+  if (!u || u.referral_paid || !u.referrer_id) return;
+  await c.query('UPDATE users SET referral_paid=TRUE WHERE user_id=$1', [uid]);
+  const r = (await c.query('SELECT balance FROM users WHERE user_id=$1 FOR UPDATE', [u.referrer_id])).rows[0];
+  if (!r) return;
+  const b = num(r.balance), a = r2(b + CONFIG.REFERRAL_BONUS), wr = r2(CONFIG.REFERRAL_BONUS * CONFIG.WAGER_REQ_MULT);
+  await c.query('UPDATE users SET balance=$1,bonus_balance=bonus_balance+$2,wager_requirement_left=wager_requirement_left+$3 WHERE user_id=$4', [a, CONFIG.REFERRAL_BONUS, wr, u.referrer_id]);
+  await c.query('UPDATE casino_vault SET total_bonus_awarded=total_bonus_awarded+$1 WHERE id=1', [CONFIG.REFERRAL_BONUS]);
+  await audit(c, u.referrer_id, 'REFERRAL_BONUS', CONFIG.REFERRAL_BONUS, b, a, uid);
+}
+const payAgent = (c, agent, amt) => opt(c,
+  `UPDATE agents SET total_deposits_processed=total_deposits_processed+$1,total_commission_earned=total_commission_earned+$2 WHERE telegram_username ILIKE $3 OR agent_id=$3`,
+  [amt, r2(amt * CONFIG.AGENT_COMMISSION), agent]);
+const fmtTx = t => ({
+  id: t.txn_id, u: t.username || t.user_id, uid: t.user_id,
+  recipientName: t.recipient_name || t.recipientName || '',
+  playerName: t.recipient_name || t.recipientName || t.playerName || t.full_name || t.username || t.user_id,
+  m: t.method || 'Telebirr',
+  amt: num(t.amount), st: String(t.status).toLowerCase(), acc: t.sender_account,
+  bankRef: t.bank_txn_id || '',
+  remarks: t.remarks || '',
+  agent: t.agent_assigned || '', targetAcc: t.target_account_name || '',
+  payoutRef: t.payout_ref || '', payoutVerified: Boolean(t.payout_verified),
+  processedBy: t.processed_by || '', at: t.created_at, updatedAt: t.updated_at || t.created_at,
+  ...(t.hasFirstDeposit !== undefined ? {
+    hasFirstDeposit: Boolean(t.hasFirstDeposit),
+    noFirstDepositFlag: Boolean(t.noFirstDepositFlag),
+    firstDepositAmount: t.firstDepositAmount ?? null,
+    firstDepositAt: t.firstDepositAt || null,
+    firstDepositRef: t.firstDepositRef || '',
+    firstDepositMethod: t.firstDepositMethod || '',
+    firstDepositTxnId: t.firstDepositTxnId || ''
+  } : {})
+});
+async function attachPlayerNames(rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const uids = [...new Set(rows.map(r => r.user_id).filter(Boolean).map(String))];
+  if (!uids.length) return rows;
+  const uRes = await pool.query(`SELECT user_id,full_name FROM users WHERE user_id=ANY($1)`, [uids]).catch(() => ({ rows: [] }));
+  const map = new Map(uRes.rows.map(u => [String(u.user_id), u.full_name || '']));
+  return rows.map(r => {
+    const recName = String(r.recipient_name || '').trim();
+    const accName = map.get(String(r.user_id)) || '';
+    return {
+      ...r,
+      recipientName: recName,
+      playerName: recName || accName || r.username || r.user_id
+    };
+  });
+}
+
+const dashboard = h(async (req, res) => {
+  const rangeInfo = parseAdminRange(req.query.range || 'all', 'all');
+  const payload = await cache.getOrLoad(`admin:dashboard:${rangeInfo.key}`, 3000, async () => {
+    const q = (s, p) => pool.query(s, p);
+    const cutoffDate = rangeInfo.ms ? new Date(Date.now() - rangeInfo.ms) : new Date(0);
+    const include12hReports = !rangeInfo.ms || rangeInfo.ms > 12 * 3600 * 1000;
+
+    const [
+      vault, cnt, pd, pw, rec, deps, rejDeps, wds, bets, spBets, promos, users,
+      ggr, gs, gs12, spStats, retentionStats, reports12h, bonusM,
+      userBetAgg, userTxAgg, rangeNewUsersRes
+    ] = await Promise.all([
+      q('SELECT * FROM casino_vault WHERE id=1'),
+      q('SELECT COUNT(*) n FROM users'),
+      q(`SELECT * FROM transactions WHERE type='DEPOSIT' AND status='PENDING' ORDER BY created_at DESC LIMIT 200`),
+      q(`SELECT * FROM transactions WHERE type='WITHDRAWAL' AND status='PENDING' ORDER BY created_at DESC LIMIT 200`),
+      q(`SELECT * FROM transactions ORDER BY created_at DESC LIMIT 80`),
+      q(`SELECT * FROM transactions WHERE type='DEPOSIT' ORDER BY created_at DESC LIMIT 150`),
+      q(`SELECT * FROM transactions WHERE type='DEPOSIT' AND status IN ('REJECTED','FAILED') ORDER BY created_at DESC LIMIT 100`),
+      q(`SELECT * FROM transactions WHERE type='WITHDRAWAL' ORDER BY created_at DESC LIMIT 150`),
+      q(`SELECT * FROM universal_bets WHERE status<>'IN_FLIGHT' AND created_at>=$1 ORDER BY created_at DESC LIMIT 200`, [cutoffDate]),
+      q(`SELECT * FROM sports_bets WHERE created_at>=$1 ORDER BY created_at DESC LIMIT 80`, [cutoffDate]).catch(() => ({ rows: [] })),
+      q('SELECT * FROM promo_codes ORDER BY code'),
+      q(`SELECT u.*,(SELECT COUNT(*) FROM universal_bets b WHERE b.user_id=u.user_id) AS bet_count FROM users u ORDER BY u.balance DESC LIMIT 250`),
+      q(`SELECT COALESCE(SUM(house_profit) FILTER (WHERE created_at>=date_trunc('day',NOW())),0) d,
+                COALESCE(SUM(house_profit) FILTER (WHERE created_at>=date_trunc('month',NOW())),0) m FROM universal_bets WHERE status IN ('WON','LOST')`),
+      q(`SELECT game_name,COUNT(*) bets,COALESCE(SUM(bet_amount),0) wagered,COALESCE(SUM(payout),0) paid FROM universal_bets WHERE status IN ('WON','LOST') AND created_at>=$1 GROUP BY game_name`, [cutoffDate]),
+      include12hReports
+        ? q(`SELECT game_name,COALESCE(SUM(total_bets),0) bets,COALESCE(SUM(total_wagered),0) wagered,COALESCE(SUM(total_payout),0) paid FROM game_12h_reports WHERE COALESCE(period_end,created_at)>=$1 GROUP BY game_name`, [cutoffDate]).catch(() => ({ rows: [] }))
+        : Promise.resolve({ rows: [] }),
+      q(`SELECT COUNT(*) bets,COALESCE(SUM(stake),0) wagered,COALESCE(SUM(payout),0) paid FROM sports_bets WHERE status IN ('WON','LOST','CASHED_OUT') AND created_at>=$1`, [cutoffDate]).catch(() => ({ rows: [{ bets: 0, wagered: 0, paid: 0 }] })),
+      getRetentionStats(pool).catch(() => ({ activeBetsInDb: 0, activeAuditLogsInDb: 0, archived12hReports: 0, retentionWindowHours: 12 })),
+      getReports12h(pool, 100).catch(() => []),
+      q(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE type='BONUS' AND created_at>=date_trunc('month',NOW())`).catch(() => ({ rows: [{ s: 0 }] })),
+      q(`SELECT user_id,COUNT(*) bets,COALESCE(SUM(bet_amount),0) wagered,COALESCE(SUM(payout),0) paid FROM universal_bets WHERE status IN ('WON','LOST') AND created_at>=$1 GROUP BY user_id`, [cutoffDate]).catch(() => ({ rows: [] })),
+      q(`SELECT user_id,type,COALESCE(SUM(amount),0) total,COUNT(*) cnt FROM transactions WHERE status='APPROVED' AND created_at>=$1 GROUP BY user_id,type`, [cutoffDate]).catch(() => ({ rows: [] })),
+      q(`SELECT COUNT(*) n FROM users WHERE created_at>=$1`, [cutoffDate]).catch(() => ({ rows: [{ n: 0 }] }))
+    ]);
+
+    const v = vault.rows[0] || {};
+    const userRangeMap = new Map();
+    const ensureUR = uid => {
+      const k = String(uid || '');
+      let cur = userRangeMap.get(k);
+      if (!cur) {
+        cur = { bets: 0, wagered: 0, won: 0, dep: 0, wd: 0, bonus: 0 };
+        userRangeMap.set(k, cur);
+      }
+      return cur;
+    };
+    userBetAgg.rows.forEach(r => {
+      const cur = ensureUR(r.user_id);
+      cur.bets += Number(r.bets || 0);
+      cur.wagered = r2(cur.wagered + num(r.wagered));
+      cur.won = r2(cur.won + num(r.paid));
+    });
+    let rangeDepTotal = 0, rangeWdTotal = 0, rangeBonusTotal = 0;
+    userTxAgg.rows.forEach(r => {
+      const cur = ensureUR(r.user_id);
+      const t = String(r.type || '').toUpperCase();
+      const amt = num(r.total);
+      if (t === 'DEPOSIT') { cur.dep = r2(cur.dep + amt); rangeDepTotal = r2(rangeDepTotal + amt); }
+      else if (t === 'WITHDRAWAL') { cur.wd = r2(cur.wd + amt); rangeWdTotal = r2(rangeWdTotal + amt); }
+      else if (t === 'BONUS') { cur.bonus = r2(cur.bonus + amt); rangeBonusTotal = r2(rangeBonusTotal + amt); }
+    });
+
+    const userLookup = new Map();
+    const usersList = users.rows.map(u => {
+      const row = userRow(u);
+      const rs = userRangeMap.get(String(u.user_id)) || { bets: 0, wagered: 0, won: 0, dep: 0, wd: 0, bonus: 0 };
+      const enriched = {
+        ...row,
+        rangeBets: rs.bets,
+        rangeWagered: rs.wagered,
+        rangeWon: rs.won,
+        rangeNet: r2(rs.won - rs.wagered),
+        rangeDep: rs.dep,
+        rangeWd: rs.wd,
+        rangeBonus: rs.bonus
+      };
+      userLookup.set(String(u.user_id), enriched);
+      return enriched;
+    });
+
+    const gameMap = new Map();
+    const addGameStat = (name, b, w, p) => {
+      const cur = gameMap.get(name) || { game: name, bets: 0, wagered: 0, paid: 0 };
+      cur.bets += Number(b || 0);
+      cur.wagered = r2(cur.wagered + num(w));
+      cur.paid = r2(cur.paid + num(p));
+      gameMap.set(name, cur);
+    };
+    gs.rows.forEach(g => addGameStat(g.game_name, g.bets, g.wagered, g.paid));
+    gs12.rows.forEach(g => addGameStat(g.game_name, g.bets, g.wagered, g.paid));
+    const sp = spStats.rows[0];
+    if (sp && Number(sp.bets || 0) > 0) addGameStat('Sportsbook', sp.bets, sp.wagered, sp.paid);
+
+    const targetFor = g => {
+      if (g === 'KenoFast' || g === 'ClassicKeno') return r2(CONFIG.KENO_RTP * 100);
+      if (g === 'YoungBuffalo') return r2(CONFIG.BUFFALO_RTP * 100);
+      if (g === 'Sportsbook') return 92.0;
+      return r2(CONFIG.TARGET_RTP * 100);
+    };
+    const gameStats = [...gameMap.values()].map(g => ({
+      ...g,
+      rtp: g.wagered ? r2((g.paid / g.wagered) * 100) : 0,
+      targetRtp: targetFor(g.game)
+    }));
+
+    const rangeBetsCount = gameStats.reduce((a, g) => a + g.bets, 0);
+    const rangeWageredTotal = r2(gameStats.reduce((a, g) => a + g.wagered, 0));
+    const rangePaidTotal = r2(gameStats.reduce((a, g) => a + g.paid, 0));
+    const rangeGgr = r2(rangeWageredTotal - rangePaidTotal);
+    const rangeNgr = r2(rangeGgr - rangeBonusTotal);
+    const rangeRtp = rangeWageredTotal > 0 ? r2((rangePaidTotal / rangeWageredTotal) * 100) : 0;
+    const activePlayersRange = [...userRangeMap.values()].filter(x => x.bets > 0 || x.dep > 0 || x.wd > 0).length;
+
+    const casinoBetRows = bets.rows.map(b => {
+      const stake = num(b.bet_amount);
+      const payout = num(b.payout);
+      const uObj = userLookup.get(String(b.user_id));
+      return {
+        id: b.bet_id,
+        uid: String(b.user_id),
+        u: b.username || b.user_id,
+        playerName: uObj?.name || b.username || b.user_id,
+        m: b.game_name,
+        mult: num(b.multiplier),
+        p: num(b.multiplier) + 'x',
+        s: stake,
+        win: payout,
+        net: r2(payout - stake),
+        st: String(b.status).toLowerCase(),
+        at: b.created_at,
+        source: 'casino'
+      };
+    });
+    const sportsBetRows = (spBets.rows || []).map(s => {
+      const stake = num(s.stake);
+      const payout = num(s.payout);
+      const uid = String(s.user_id);
+      const uObj = userLookup.get(uid);
+      return {
+        id: s.ticket_id || s.bet_id,
+        uid,
+        u: s.username || uid,
+        playerName: uObj?.name || s.username || uid,
+        m: 'Sportsbook',
+        mult: num(s.odds),
+        p: num(s.odds) + 'x',
+        s: stake,
+        win: payout,
+        net: r2(payout - stake),
+        st: String(s.status || '').toLowerCase(),
+        at: s.created_at,
+        source: 'sports'
+      };
+    });
+    const mergedBets = [...casinoBetRows, ...sportsBetRows]
+      .sort((a, b) => new Date(b.at) - new Date(a.at))
+      .slice(0, 200);
+
+    const [pwNamed, wdsNamed] = await Promise.all([
+      attachPlayerNames(pw.rows).then(rows => attachFirstDepositInfo(rows, pool)),
+      attachPlayerNames(wds.rows).then(rows => attachFirstDepositInfo(rows, pool))
+    ]);
+    return {
+      success: true,
+      range: rangeInfo,
+      rangeSummary: {
+        key: rangeInfo.key,
+        label: rangeInfo.label,
+        bets: rangeBetsCount,
+        wagered: rangeWageredTotal,
+        paid: rangePaidTotal,
+        ggr: rangeGgr,
+        ngr: rangeNgr,
+        rtp: rangeRtp,
+        deposits: rangeDepTotal,
+        withdrawals: rangeWdTotal,
+        bonuses: rangeBonusTotal,
+        activePlayers: activePlayersRange,
+        newUsers: Number(rangeNewUsersRes.rows[0]?.n || 0),
+        totalUsers: Number(cnt.rows[0].n)
+      },
+      vault: { gross_profit: num(v.gross_profit), vault_balance: num(v.vault_balance), total_wagered: num(v.total_wagered), ggrToday: num(ggr.rows[0].d), ngrMonth: r2(num(ggr.rows[0].m) - num(bonusM.rows[0].s)), vaultBalance: num(v.vault_balance), totalWagered: num(v.total_wagered) },
+      totalUsers: Number(cnt.rows[0].n), currentRtp: CONFIG.TARGET_RTP, currentCommission: CONFIG.AGENT_COMMISSION,
+      pendingDeposits: pd.rows, pendingWithdrawals: pwNamed, completedHistory: rec.rows.filter(t => t.status !== 'PENDING'), recentTransactions: rec.rows,
+      usersList, users: usersList, dep: deps.rows.map(fmtTx), rejectedDeposits: rejDeps.rows.map(fmtTx), wd: wdsNamed.map(fmtTx),
+      bets: mergedBets,
+      promos: promos.rows.map(p => ({ c: p.code, code: p.code, d: `+${p.bonus_amount} ETB (${p.times_used}/${p.max_uses})`, on: p.is_active ? 1 : 0 })),
+      gameStats,
+      retentionStats,
+      reports12h,
+      settings: {
+        targetRtp: r2(CONFIG.TARGET_RTP * 100),
+        kenoRtp: r2(CONFIG.KENO_RTP * 100),
+        buffaloRtp: r2(CONFIG.BUFFALO_RTP * 100),
+        agentCommission: r2(CONFIG.AGENT_COMMISSION * 100),
+        welcomeBonus: CONFIG.WELCOME_BONUS,
+        referralBonus: CONFIG.REFERRAL_BONUS,
+        cashbackPercent: CASHBACK.percent,
+        cashbackMinLoss: CASHBACK.minLoss,
+        firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
+        firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
+        wagerReqMult: CONFIG.WAGER_REQ_MULT,
+        minDep: CONFIG.MIN_DEP, maxDep: CONFIG.MAX_DEP, minWd: CONFIG.MIN_WTH, maxWd: CONFIG.MAX_WTH
+      },
+      system: {
+        databaseConnected: HAS_DB,
+        botConfigured: HAS_BOT_TOKEN,
+        customAdminPin: Boolean(RAW_ADMIN_PIN.length >= 4),
+        agentPinConfigured: isAgentConfigured(),
+        agentPinEnvManaged: Boolean(RAW_AGENT_PIN.length >= 4),
+        verifyMode: USE_EXTERNAL_VERIFI ? 'External Verify Server' : 'Built-in SMS Ledger',
+        verifiUrl: USE_EXTERNAL_VERIFI ? VERIFI_URL : '(built-in /api/verify)',
+        verifiTokenSet: USE_EXTERNAL_VERIFI ? Boolean(ENV.VERIFI_TOKEN) : true,
+        autoDepMax: AUTO_DEP_MAX,
+        sportsApiConfigured: Boolean(ENV.SPORTS_API_URL),
+        sportsApiUrl: String(ENV.SPORTS_API_URL || '(virtual sports engine)'),
+        sportsApiKeySet: Boolean(ENV.SPORTS_API_KEY)
+      }
+    };
+  });
+  res.json(payload);
+});
+const userRow = u => ({
+  id: u.user_id, user_id: u.user_id, name: u.full_name || u.telegram_username, telegram_username: u.telegram_username,
+  bal: num(u.balance), balance: num(u.balance),
+  bonus_balance: num(u.bonus_balance), wager_requirement_left: num(u.wager_requirement_left),
+  first_deposit_completed: u.first_deposit_completed || 'NO',
+  st: String(u.status || 'active').toLowerCase(), status: String(u.status || 'active').toLowerCase(),
+  total_deposited: num(u.total_deposited), total_wagered: num(u.total_wagered), total_won: num(u.total_won),
+  kyc: num(u.total_deposited) >= CONFIG.MIN_FIRST_DEP ? 'verified' : 'pending', bets: Number(u.bet_count || 0), lim: 5000
+});
+app.get('/api/admin/master-dashboard', admin, dashboard);
+app.get('/api/admin/analytics', admin, dashboard);
+
+// ---- Role login & Withdrawal Agent Portal (Withdrawals-only permissions) ----
+app.get('/api/agent/pin-status', limit('agentstat', 120, 60e3), (_req, res) => {
+  res.json({ success: true, configured: isAgentConfigured(), envManaged: Boolean(RAW_AGENT_PIN.length >= 4) });
+});
+
+app.post('/api/agent/setup-pin', limit('agentsetup', 10, 60e3), h(async (req, res) => {
+  if (isAgentConfigured()) throw new Biz('Withdrawal Agent PIN is already configured. Master Admin can update it from Settings.', 409);
+  const pin = String(req.body?.pin || '').trim();
+  if (pin.length < 4 || pin.length > 40) throw new Biz('Agent PIN must be 4 to 40 characters');
+  if (checkMasterPin(pin)) throw new Biz('Withdrawal Agent PIN must be different from Master Admin PIN');
+  const hashed = hashPin(pin);
+  await pool.query(`INSERT INTO system_settings (key,value) VALUES ('agent_pin_hash',$1) ON CONFLICT (key) DO UPDATE SET value=$1`, [hashed]);
+  agentPinHash = hashed;
+  cacheInvalidate('admin:dashboard');
+  await pool.query('INSERT INTO admin_actions (actor,action,detail,ip) VALUES ($1,$2,$3,$4)', ['Bootstrap', 'setup-agent-pin', 'Initial Withdrawal Agent PIN configured', req.ip]).catch(() => {});
+  res.json({ success: true, message: 'Withdrawal Agent PIN saved! You can sign in now.' });
+}));
+
+app.post('/api/admin/set-agent-pin', admin, h(async (req, res) => {
+  if (RAW_AGENT_PIN.length >= 4) throw new Biz('AGENT_ADMIN_PIN is set in server environment variables. Update it there to change the Agent PIN.', 400);
+  const pin = String(req.body?.pin || '').trim();
+  if (pin.length < 4 || pin.length > 40) throw new Biz('Agent PIN must be 4 to 40 characters');
+  if (checkMasterPin(pin)) throw new Biz('Withdrawal Agent PIN must be different from Master Admin PIN');
+  const hashed = hashPin(pin);
+  await pool.query(`INSERT INTO system_settings (key,value) VALUES ('agent_pin_hash',$1) ON CONFLICT (key) DO UPDATE SET value=$1`, [hashed]);
+  agentPinHash = hashed;
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'set-agent-pin', 'Withdrawal Agent PIN updated');
+  res.json({ success: true, message: 'Withdrawal Agent PIN updated & active immediately.' });
+}));
+
+app.post('/api/auth/admin-login', limit('authpin', 60, 60e3), h(async (req, res) => {
+  const f = adminFails.get(req.ip) || { n: 0, t: 0 }, fresh = Date.now() - f.t < 15 * 60e3;
+  if (fresh && f.n >= 5) return res.status(429).json({ success: false, message: 'Locked for 15 minutes after 5 failed attempts.' });
+  const pin = String(req.body?.pin || '').trim();
+  const mode = String(req.body?.mode || 'auto').toLowerCase();
+  const actor = String(req.body?.actor || '').trim().slice(0, 40);
+  if (!pin) return res.status(403).json({ success: false, message: 'Please enter your PIN.' });
+
+  if (mode === 'agent') {
+    if (!isAgentConfigured()) return res.status(403).json({ success: false, message: 'Withdrawal Agent PIN is not configured yet.' });
+    if (checkAgentPin(pin)) {
+      adminFails.delete(req.ip);
+      return res.json({ success: true, role: 'agent', actor: 'Agent: ' + (actor || 'Cashier') });
+    }
+  } else if (mode === 'admin') {
+    if (checkMasterPin(pin)) {
+      adminFails.delete(req.ip);
+      return res.json({ success: true, role: 'admin', actor: actor || 'Admin' });
+    }
+  } else {
+    if (checkMasterPin(pin)) {
+      adminFails.delete(req.ip);
+      return res.json({ success: true, role: 'admin', actor: actor || 'Admin' });
+    }
+    if (checkAgentPin(pin)) {
+      adminFails.delete(req.ip);
+      return res.json({ success: true, role: 'agent', actor: 'Agent: ' + (actor || 'Cashier') });
+    }
+  }
+
+  const nextN = (fresh ? f.n : 0) + 1;
+  adminFails.set(req.ip, { n: nextN, t: Date.now() });
+  const left = Math.max(0, 5 - nextN);
+  return res.status(403).json({ success: false, message: left > 0 ? `Invalid PIN! (${left} tries left)` : 'Too many failed attempts! Locked for 15 minutes.' });
+}));
+
+app.get('/api/agent/withdrawals', agentAccess, h(async (req, res) => {
+  const [pw, wds] = await Promise.all([
+    pool.query(`SELECT * FROM transactions WHERE type='WITHDRAWAL' AND status='PENDING' ORDER BY created_at DESC LIMIT 200`),
+    pool.query(`SELECT * FROM transactions WHERE type='WITHDRAWAL' ORDER BY created_at DESC LIMIT 100`)
+  ]);
+  const [pwNamed, wdsNamed] = await Promise.all([
+    attachPlayerNames(pw.rows).then(rows => attachFirstDepositInfo(rows, pool)),
+    attachPlayerNames(wds.rows).then(rows => attachFirstDepositInfo(rows, pool))
+  ]);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const pendingAmount = r2(pwNamed.reduce((s, t) => s + num(t.amount), 0));
+  let approvedTodayCount = 0, approvedTodayAmount = 0, rejectedCount = 0;
+  for (const t of wdsNamed) {
+    const st = String(t.status).toUpperCase();
+    const dayStr = new Date(t.updated_at || t.created_at).toISOString().slice(0, 10);
+    if (st === 'APPROVED' && dayStr === todayStr) {
+      approvedTodayCount++;
+      approvedTodayAmount = r2(approvedTodayAmount + num(t.amount));
+    } else if (st === 'REJECTED') {
+      rejectedCount++;
+    }
+  }
+  res.json({
+    success: true,
+    role: req.role,
+    actor: req.actor,
+    pendingWithdrawals: pwNamed,
+    recentWithdrawals: wdsNamed.map(fmtTx),
+    stats: {
+      pendingCount: pwNamed.length,
+      pendingAmount,
+      approvedTodayCount,
+      approvedTodayAmount,
+      rejectedCount
+    }
+  });
+}));
+
+async function resolveWithdrawalCustomerName(userId, overrideName = '', txnRow = null) {
+  const clean = String(overrideName || '').trim().slice(0, 120);
+  if (clean) return clean;
+  const fromTxn = String(txnRow?.recipient_name || txnRow?.recipientName || '').trim().slice(0, 120);
+  if (fromTxn) return fromTxn;
+  const u = (await pool.query('SELECT full_name FROM users WHERE user_id=$1', [userId]).catch(() => ({ rows: [] }))).rows[0];
+  return String(u?.full_name || '').trim();
+}
+
+app.post('/api/agent/check-withdrawal-sms', agentAccess, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '').trim();
+  const payoutRef = String(req.body.payoutRef || req.body.smsRef || '').trim().toUpperCase().slice(0, 64);
+  if (!txnId) throw new Biz('Withdrawal transaction ID required');
+  const w = (await pool.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL'`, [txnId])).rows[0];
+  if (!w) throw new Biz('Withdrawal not found', 404);
+  const customerName = await resolveWithdrawalCustomerName(w.user_id, req.body.customerName || req.body.name, w);
+  const m = await verifyWithdrawalWithGateway({
+    txnId, method: w.method, amount: w.amount, recipientAccount: w.sender_account, customerName, ref: payoutRef, actor: req.actor, readOnly: true
+  });
+  res.json({ success: true, preview: m, customerName });
+}));
+
+app.post('/api/agent/match-withdrawal-sms', agentAccess, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '').trim();
+  const smsRef = String(req.body.smsRef || req.body.payoutRef || '').trim().toUpperCase().slice(0, 64);
+  if (!txnId) throw new Biz('Withdrawal transaction ID required');
+  const w = (await pool.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL'`, [txnId])).rows[0];
+  if (!w) throw new Biz('Withdrawal not found', 404);
+  const customerName = await resolveWithdrawalCustomerName(w.user_id, req.body.customerName || req.body.name, w);
+  const m = await verifyWithdrawalWithGateway({
+    txnId, method: w.method, amount: w.amount, recipientAccount: w.sender_account, customerName, ref: smsRef, actor: req.actor, readOnly: false
+  });
+  if (!m.matched) throw new Biz(m.reason || 'No matching Sent_Locked payout SMS found');
+  await pool.query(
+    `UPDATE transactions SET payout_ref=$1,payout_verified=TRUE,agent_assigned=COALESCE(NULLIF($2,''),agent_assigned),updated_at=NOW() WHERE txn_id=$3`,
+    [m.ref, m.agentName || '', txnId]
+  );
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'agent-match-withdrawal-sms', `${txnId} <-> ${m.ref} (${m.agentName || 'Owner'})`);
+  res.json({ success: true, match: m, message: `Withdrawal ${txnId} verified against ${m.bank} SMS (${m.ref}, ${m.agentName || 'Owner'})` });
+}));
+
+app.post('/api/agent/approve-withdrawal', agentAccess, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '');
+  const payoutRef = String(req.body.payoutRef || '').trim().toUpperCase().slice(0, 64);
+  if (!txnId) throw new Biz('Transaction ID required');
+  const row = await tx(async c => {
+    const cur = (await c.query(`SELECT user_id,amount,method,sender_account,recipient_name,status FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL' FOR UPDATE`, [txnId])).rows[0];
+    if (!cur || cur.status !== 'PENDING') throw new Biz('Withdrawal already processed or not found');
+    const fd = await checkUserFirstDeposit(c, cur.user_id);
+    if (!fd.ok) throw new Biz(ADMIN_NO_FIRST_DEP_MSG, 400, { code: 'NO_FIRST_DEPOSIT' });
+    const r = await c.query(
+      `UPDATE transactions SET status='APPROVED',remarks=$1,processed_by=$2,updated_at=NOW() WHERE txn_id=$3 AND type='WITHDRAWAL' AND status='PENDING' RETURNING user_id,amount,method,sender_account,recipient_name`,
+      [`Payout completed by ${req.actor}`, req.actor, txnId]
+    );
+    if (!r.rowCount) throw new Biz('Withdrawal already processed or not found');
+    return r.rows[0];
+  });
+  let matched = null;
+  try {
+    const customerName = await resolveWithdrawalCustomerName(row.user_id, req.body.customerName || req.body.name, row);
+    matched = await verifyWithdrawalWithGateway({
+      txnId, method: row.method, amount: row.amount, recipientAccount: row.sender_account, customerName, ref: payoutRef, actor: req.actor, readOnly: false
+    });
+    if (matched?.matched) {
+      await pool.query(`UPDATE transactions SET payout_ref=$1,payout_verified=TRUE,agent_assigned=COALESCE(NULLIF($2,''),agent_assigned) WHERE txn_id=$3`, [matched.ref, matched.agentName || '', txnId]);
+    } else if (payoutRef) {
+      await pool.query(`UPDATE transactions SET payout_ref=$1 WHERE txn_id=$2`, [payoutRef, txnId]);
+    }
+  } catch (_) {}
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'agent-approve-withdrawal', `${txnId}${matched?.matched ? ' smsVerified=' + matched.ref : ''}`);
+  notify(row.user_id, `Your withdrawal of ${fmt(row.amount)} ETB was paid out via ${row.method}.`);
+  res.json({ success: true, payoutVerified: Boolean(matched?.matched), payoutRef: matched?.ref || payoutRef || '', match: matched || null, message: `Withdrawal ${txnId} marked completed${matched?.matched ? ' (SMS verified)' : ''}` });
+}));
+
+app.post('/api/agent/reject-withdrawal', agentAccess, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '');
+  if (!txnId) throw new Biz('Transaction ID required');
+  const out = await tx(async c => {
+    const t = (await c.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL' AND status='PENDING' FOR UPDATE`, [txnId])).rows[0];
+    if (!t) throw new Biz('Withdrawal not found or already processed');
+    const amt = num(t.amount), u = (await c.query('SELECT balance FROM users WHERE user_id=$1 FOR UPDATE', [t.user_id])).rows[0];
+    const before = num(u.balance), after = r2(before + amt);
+    await c.query('UPDATE users SET balance=$1 WHERE user_id=$2', [after, t.user_id]);
+    await c.query(`UPDATE transactions SET status='REJECTED',remarks=$1,processed_by=$2,updated_at=NOW() WHERE txn_id=$3`, [String(req.body.reason || 'Rejected by withdrawal agent (refunded)').slice(0, 200), req.actor, txnId]);
+    await audit(c, t.user_id, 'WITHDRAWAL_REFUND', amt, before, after, txnId);
+    return { amt, uid: t.user_id };
+  });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'agent-reject-withdrawal', `${txnId} refund ${out.amt}`);
+  notify(out.uid, `Your withdrawal of ${fmt(out.amt)} ETB was rejected and the money was returned to your balance.`);
+  res.json({ success: true, message: `Withdrawal ${txnId} rejected, ${out.amt} ETB refunded to ${out.uid}` });
+}));
+
+app.get('/api/admin/reports-12h', admin, h(async (req, res) => {
+  const [retentionStats, reports] = await Promise.all([
+    getRetentionStats(pool),
+    getReports12h(pool, Math.min(200, parseInt(req.query.limit || '100', 10) || 100))
+  ]);
+  res.json({ success: true, retentionStats, reports });
+}));
+
+app.post('/api/admin/run-12h-audit', admin, h(async (req, res) => {
+  const out = await runTwelveHourAuditAndPrune(pool, { actor: req.actor, ip: req.ip });
+  cacheInvalidate('admin:dashboard');
+  res.json({
+    ...out,
+    message: `12h Audit complete: ${out.reportsCreated} summaries created, ${out.purgedBets} bets & ${out.purgedAuditLogs} audit logs pruned`
+  });
+}));
+
+app.post('/api/admin/test-verify', admin, h(async (_req, res) => {
+  if (!USE_EXTERNAL_VERIFI) {
+    return res.json({ success: true, mode: 'local', message: 'Built-in SMS verification engine active on this server.' });
+  }
+  if (!ENV.VERIFI_TOKEN) {
+    throw new Biz('VERIFI_TOKEN is not set in server environment variables.', 400);
+  }
+  try {
+    const g = await verifyWithGateway('TESTPING0000', 100);
+    const st = String(g.body?.status || 'Reachable');
+    res.json({
+      success: true,
+      mode: 'external',
+      url: VERIFI_URL,
+      gatewayStatus: st,
+      message: `Connected to verify server (${VERIFI_URL}) — status: ${st}`
+    });
+  } catch (e) {
+    if (e instanceof Biz) throw e;
+    throw new Biz(`Could not reach verify server (${VERIFI_URL}): ${e.message}`, 503);
+  }
+}));
+
+app.post('/api/admin/sms-parse-test', admin, h(async (req, res) => {
+  const message = String(req.body?.message || '');
+  const sender = String(req.body?.sender || '');
+  if (!message.trim()) throw new Biz('Paste a sample Telebirr or CBE SMS message to test');
+  const c = smsParsers.classify(message, sender);
+  const amount = smsParsers.extractAmount(c.msg);
+  const balance = smsParsers.extractBalance(c.msg);
+  const party = smsParsers.extractParty(c.msg, c.isIncoming, c.bank);
+  const category = smsParsers.detectCategory(c.msg, c.isIncoming);
+  const ft = c.isCbe ? smsParsers.extractDirectFt(c.msg) : null;
+  const v2 = c.isCbe ? smsParsers.extractV2Code(c.msg) : null;
+  const tbRef = !c.isCbe ? smsParsers.extractTelebirrRef(c.msg) : null;
+  res.json({
+    success: true,
+    dryRun: true,
+    bank: c.bank,
+    txType: c.isIncoming ? 'Received' : (c.isOutgoing ? 'Transferred' : 'Ignored'),
+    category,
+    amount,
+    balance,
+    party,
+    ref: ft || tbRef || null,
+    v2Code: v2 || null,
+    parsedInput: smsParsers.parseVerifyInput('', message)
+  });
+}));
+
+app.post('/api/admin/reset-launch-db', admin, h(async (req, res) => {
+  if (String(req.body?.confirm || '').trim().toUpperCase() !== 'RESET 200K') {
+    throw new Biz('Type RESET 200K to confirm wiping test users/data and restoring the 200,000 ETB vault');
+  }
+  const vaultStart = Math.max(50000, Math.min(10000000, r2(req.body?.vaultBalance || 200000)));
+  await tx(async c => {
+    await c.query(`TRUNCATE TABLE promo_redemptions, balance_audit_logs, universal_bets, sports_bets, transactions, game_12h_reports, chat_messages, admin_actions, cbe_transactions, telebirr_transactions, owner_agent_ledger, users RESTART IDENTITY CASCADE`);
+    await c.query(`UPDATE casino_vault SET vault_balance=$1,total_wagered=0,total_payouts=0,gross_profit=0,total_bonus_awarded=0,updated_at=NOW() WHERE id=1`, [vaultStart]);
+    await c.query(`UPDATE system_settings SET value='0' WHERE key='owner_wallet_balance'`);
+    await c.query(`UPDATE promo_codes SET times_used=0`);
+  });
+  for (const k in vaultPending) vaultPending[k] = 0;
+  vaultBalanceCache = vaultStart;
+  flights.clear();
+  cache.invalidate('');
+  alog(req, 'reset-launch-db', `restored 0 users, vault=${vaultStart}`);
+  res.json({ success: true, vaultBalance: vaultStart, message: `Database restored for launch! All test accounts cleared and Casino Vault set to ${vaultStart.toLocaleString('en-US')} ETB.` });
+}));
+
+// ---- Dynamic Deposit Accounts Switcher + Multi-Agent Finance + Owner Sent SMS Deduction ----
+app.get('/api/admin/payment-accounts', admin, h(async (_req, res) => {
+  const [accs, ags] = await Promise.all([
+    pool.query(`SELECT id,method,account_name,account_number,owner_label,sms_agent_id,is_active,is_primary,notes,created_at FROM payment_accounts ORDER BY method ASC, is_primary DESC, id ASC`),
+    pool.query(`SELECT id,name,match_text,active FROM sms_agents ORDER BY id ASC`).catch(() => ({ rows: [] }))
+  ]);
+  res.json({ success: true, accounts: accs.rows, smsAgents: ags.rows });
+}));
+
+app.post('/api/admin/payment-accounts', admin, h(async (req, res) => {
+  const id = req.body.id ? parseInt(req.body.id, 10) : null;
+  const method = PAY_METHODS.includes(req.body.method) ? req.body.method : 'Telebirr';
+  const accountName = String(req.body.accountName || '').trim().slice(0, 120);
+  const accountNumber = String(req.body.accountNumber || '').trim().slice(0, 64);
+  const ownerLabel = String(req.body.ownerLabel || 'Owner').trim().slice(0, 80) || 'Owner';
+  const smsAgentId = req.body.smsAgentId ? parseInt(req.body.smsAgentId, 10) : null;
+  const isActive = req.body.isActive !== false && req.body.isActive !== 'false';
+  const isPrimary = Boolean(req.body.isPrimary);
+  const notes = String(req.body.notes || '').trim().slice(0, 200);
+  if (!accountName || !accountNumber) throw new Biz('Account name and number are required');
+
+  const row = await tx(async c => {
+    if (isPrimary) {
+      await c.query(`UPDATE payment_accounts SET is_primary=FALSE WHERE method=$1`, [method]);
+    }
+    if (id && Number.isInteger(id)) {
+      const r = await c.query(
+        `UPDATE payment_accounts SET method=$1,account_name=$2,account_number=$3,owner_label=$4,sms_agent_id=$5,is_active=$6,is_primary=$7,notes=$8 WHERE id=$9 RETURNING *`,
+        [method, accountName, accountNumber, ownerLabel, smsAgentId, isPrimary ? true : isActive, isPrimary, notes, id]
+      );
+      if (!r.rowCount) throw new Biz('Account not found', 404);
+      return r.rows[0];
+    }
+    const r = await c.query(
+      `INSERT INTO payment_accounts (method,account_name,account_number,owner_label,sms_agent_id,is_active,is_primary,notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [method, accountName, accountNumber, ownerLabel, smsAgentId, isPrimary ? true : isActive, isPrimary, notes]
+    );
+    return r.rows[0];
+  });
+  cacheInvalidate('public:accounts');
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'save-payment-account', `${method} ${accountName} (${accountNumber}) [${ownerLabel}] primary=${isPrimary}`);
+  res.json({ success: true, account: row, message: `${method} account ${accountName} saved` });
+}));
+
+app.post('/api/admin/payment-accounts/toggle', admin, h(async (req, res) => {
+  const id = parseInt(req.body.id, 10);
+  const makePrimary = Boolean(req.body.setPrimary);
+  if (!Number.isInteger(id)) throw new Biz('Valid account id required');
+  const row = await tx(async c => {
+    const cur = (await c.query(`SELECT * FROM payment_accounts WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+    if (!cur) throw new Biz('Account not found', 404);
+    if (makePrimary) {
+      await c.query(`UPDATE payment_accounts SET is_primary=FALSE WHERE method=$1`, [cur.method]);
+      const up = await c.query(`UPDATE payment_accounts SET is_primary=TRUE,is_active=TRUE WHERE id=$1 RETURNING *`, [id]);
+      return up.rows[0];
+    }
+    const up = await c.query(`UPDATE payment_accounts SET is_active=NOT is_active WHERE id=$1 RETURNING *`, [id]);
+    return up.rows[0];
+  });
+  cacheInvalidate('public:accounts');
+  cacheInvalidate('admin:dashboard');
+  alog(req, makePrimary ? 'set-primary-account' : 'toggle-account', `${row.method} ${row.account_name} (${row.account_number})`);
+  res.json({ success: true, account: row, message: makePrimary ? `${row.account_name} is now active & primary for ${row.method}` : `${row.account_name} ${row.is_active ? 'enabled' : 'disabled'}` });
+}));
+
+app.post('/api/admin/payment-accounts/delete', admin, h(async (req, res) => {
+  const id = parseInt(req.body.id, 10);
+  if (!Number.isInteger(id)) throw new Biz('Valid account id required');
+  const r = await pool.query(`DELETE FROM payment_accounts WHERE id=$1 RETURNING method,account_name`, [id]);
+  if (!r.rowCount) throw new Biz('Account not found', 404);
+  cacheInvalidate('public:accounts');
+  res.json({ success: true, message: `Deleted ${r.rows[0].method} account ${r.rows[0].account_name}` });
+}));
+
+app.get('/api/admin/finance-report', admin, h(async (req, res) => {
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const host = req.headers['x-forwarded-host'] || req.get('host');
+  const base = `${proto}://${host}`;
+  const tok = smsVerifier.getTokens();
+  const [accsRes, smsAgRes, ownerBalRes, ledgerRes, depsRes, wdsRes, cbeSmsRes, tbSmsRes] = await Promise.all([
+    pool.query(`SELECT id,method,account_name,account_number,owner_label,sms_agent_id,is_active,is_primary,notes,created_at FROM payment_accounts ORDER BY method ASC, is_primary DESC, id ASC`),
+    pool.query(`SELECT id,name,token,match_text,active,created_at FROM sms_agents ORDER BY id ASC`).catch(() => ({ rows: [] })),
+    pool.query(`SELECT value FROM system_settings WHERE key='owner_wallet_balance'`).catch(() => ({ rows: [] })),
+    pool.query(`SELECT * FROM owner_agent_ledger ORDER BY id DESC LIMIT 60`).catch(() => ({ rows: [] })),
+    pool.query(`SELECT txn_id,user_id,username,method,amount,agent_assigned,target_account_name,target_account_number,bank_txn_id,created_at FROM transactions WHERE type='DEPOSIT' AND status='APPROVED' ORDER BY created_at DESC LIMIT 300`),
+    pool.query(`SELECT txn_id,user_id,username,method,amount,sender_account,agent_assigned,processed_by,payout_ref,payout_verified,status,created_at,updated_at FROM transactions WHERE type='WITHDRAWAL' AND status IN ('PENDING','APPROVED') ORDER BY created_at DESC LIMIT 200`),
+    pool.query(`SELECT * FROM cbe_transactions ORDER BY id DESC LIMIT 40`).catch(() => ({ rows: [] })),
+    pool.query(`SELECT * FROM telebirr_transactions ORDER BY id DESC LIMIT 40`).catch(() => ({ rows: [] }))
+  ]);
+
+  const ownerWalletBalance = r2(num(ownerBalRes.rows[0]?.value || 0));
+  const agentNameById = new Map(smsAgRes.rows.map(a => [a.id, a.name]));
+
+  // Aggregate per-agent/owner summary
+  const summaryMap = new Map();
+  const ensureBucket = label => {
+    const k = String(label || 'Owner').trim() || 'Owner';
+    if (!summaryMap.has(k)) {
+      summaryMap.set(k, {
+        agent: k,
+        depositsCount: 0, depositsAmount: 0,
+        withdrawalsCount: 0, withdrawalsAmount: 0,
+        withdrawalsVerifiedCount: 0, withdrawalsVerifiedAmount: 0,
+        floatFromOwner: 0, returnedToOwner: 0, netCashHeld: 0
+      });
+    }
+    return summaryMap.get(k);
+  };
+  ensureBucket('Owner');
+  accsRes.rows.forEach(a => ensureBucket(a.owner_label || 'Owner'));
+  smsAgRes.rows.forEach(a => ensureBucket(a.name));
+
+  for (const d of depsRes.rows) {
+    const b = ensureBucket(d.agent_assigned || 'Owner');
+    b.depositsCount++;
+    b.depositsAmount = r2(b.depositsAmount + num(d.amount));
+  }
+  for (const w of wdsRes.rows) {
+    if (w.status !== 'APPROVED') continue;
+    const rawActor = String(w.agent_assigned || '').trim() || String(w.processed_by || '').replace(/^Agent:\s*/i, '').trim() || 'Owner';
+    const b = ensureBucket(rawActor);
+    b.withdrawalsCount++;
+    b.withdrawalsAmount = r2(b.withdrawalsAmount + num(w.amount));
+    if (w.payout_verified) {
+      b.withdrawalsVerifiedCount++;
+      b.withdrawalsVerifiedAmount = r2(b.withdrawalsVerifiedAmount + num(w.amount));
+    }
+  }
+  for (const l of ledgerRes.rows) {
+    if (l.entry_type === 'OWNER_MANUAL_ADJ') continue;
+    const b = ensureBucket(l.agent_name);
+    if (l.entry_type === 'OWNER_TO_AGENT') b.floatFromOwner = r2(b.floatFromOwner + num(l.amount));
+    if (l.entry_type === 'AGENT_TO_OWNER') b.returnedToOwner = r2(b.returnedToOwner + num(l.amount));
+  }
+  const agentSummary = [...summaryMap.values()].map(b => ({
+    ...b,
+    netCashHeld: r2(b.depositsAmount + b.floatFromOwner - b.withdrawalsAmount - b.returnedToOwner)
+  }));
+
+  const smsFeed = [
+    ...cbeSmsRes.rows.map(x => ({
+      bank: 'CBE', id: x.id, txType: x.tx_type, amount: num(x.amount), ref: x.ref_no || x.v2_code || '',
+      party: x.sender_name || '', recipientAccount: x.recipient_account || '', balance: x.balance != null ? num(x.balance) : null,
+      status: x.status, agentName: x.agent_id ? (agentNameById.get(x.agent_id) || `Agent #${x.agent_id}`) : 'Owner',
+      claimedUserId: x.claimed_by_user_id || '', claimedUsername: x.claimed_by_username || '', claimedTxnId: x.claimed_txn_id || '',
+      createdAt: x.created_at
+    })),
+    ...tbSmsRes.rows.map(x => ({
+      bank: 'Telebirr', id: x.id, txType: x.tx_type, amount: num(x.amount), ref: x.ref_no || '',
+      party: x.sender_name || '', recipientAccount: x.recipient_account || '', balance: x.balance != null ? num(x.balance) : null,
+      status: x.status, agentName: x.agent_id ? (agentNameById.get(x.agent_id) || `Agent #${x.agent_id}`) : 'Owner',
+      claimedUserId: x.claimed_by_user_id || '', claimedUsername: x.claimed_by_username || '', claimedTxnId: x.claimed_txn_id || '',
+      createdAt: x.created_at
+    }))
+  ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 60);
+
+  const unvWds = await attachPlayerNames(wdsRes.rows.filter(w => !w.payout_verified).slice(0, 50));
+
+  res.json({
+    success: true,
+    ownerWalletBalance,
+    accounts: accsRes.rows,
+    smsAgents: smsAgRes.rows.map(a => ({ ...a, webhookUrl: `${base}/webhook/sms?token=${a.token}` })),
+    ownerWebhookUrl: `${base}/webhook/sms?token=${tok.secretToken}`,
+    verifyUrl: `${base}/api/verify?token=${tok.verifyToken}`,
+    secretToken: tok.secretToken,
+    agentSummary,
+    ledger: ledgerRes.rows,
+    smsFeed,
+    unverifiedWithdrawals: unvWds
+  });
+}));
+
+app.post('/api/admin/owner-balance', admin, h(async (req, res) => {
+  const action = String(req.body.action || 'SET').toUpperCase();
+  const amt = r2(req.body.amount);
+  const notes = String(req.body.notes || 'Manual owner balance update').trim().slice(0, 200);
+  if (!Number.isFinite(amt) || amt < 0 || amt > 100000000) throw new Biz('Valid non-negative amount required');
+  if (!['SET', 'ADD', 'DEDUCT'].includes(action)) throw new Biz('Action must be SET, ADD, or DEDUCT');
+
+  const out = await tx(async c => {
+    const r = await c.query(`SELECT value FROM system_settings WHERE key='owner_wallet_balance'`);
+    const before = r2(num(r.rows[0]?.value || 0));
+    const after = action === 'SET' ? amt : (action === 'ADD' ? r2(before + amt) : r2(Math.max(0, before - amt)));
+    await c.query(`INSERT INTO system_settings (key,value) VALUES ('owner_wallet_balance',$1) ON CONFLICT (key) DO UPDATE SET value=$1`, [String(after)]);
+    await c.query(
+      `INSERT INTO owner_agent_ledger (entry_type,method,agent_name,amount,owner_balance_before,owner_balance_after,notes,actor)
+       VALUES ('OWNER_MANUAL_ADJ','Wallet','Owner',$1,$2,$3,$4,$5)`,
+      [amt, before, after, `${action}: ${notes}`, req.actor]
+    );
+    return { before, after };
+  });
+  alog(req, 'owner-balance', `${action} ${amt} -> ${out.after}`);
+  res.json({ success: true, ownerWalletBalance: out.after, message: `Owner balance updated to ${fmt(out.after)} ETB` });
+}));
+
+app.post('/api/admin/owner-send-sms', admin, h(async (req, res) => {
+  const rawSms = String(req.body.rawSms || '').trim();
+  const entryType = req.body.entryType === 'AGENT_TO_OWNER' ? 'AGENT_TO_OWNER' : 'OWNER_TO_AGENT';
+  const accountId = req.body.accountId ? parseInt(req.body.accountId, 10) : null;
+  let agentName = String(req.body.agentName || '').trim().slice(0, 80);
+  if (!rawSms) throw new Biz('Paste the outgoing Telebirr or CBE SMS message');
+
+  const c = smsParsers.classify(rawSms, '');
+  if (!c.isIncoming && !c.isOutgoing) throw new Biz('Could not recognize this as a Telebirr or CBE transfer SMS');
+  const amt = r2(smsParsers.extractAmount(c.msg));
+  if (!(amt > 0)) throw new Biz('Could not extract transfer amount from SMS');
+  const postSmsBal = smsParsers.extractBalance(c.msg);
+  const party = smsParsers.extractParty(c.msg, c.isIncoming, c.bank);
+  const recipientAcc = smsParsers.extractRecipientAccount(c.msg, c.bank);
+  const ref = c.isCbe
+    ? (smsParsers.extractDirectFt(c.msg) || smsParsers.extractV2Code(c.msg))
+    : smsParsers.extractTelebirrRef(c.msg);
+  if (!ref) throw new Biz('Transaction reference / receipt code not found in SMS');
+
+  const out = await tx(async db => {
+    let targetAcc = null;
+    if (accountId && Number.isInteger(accountId)) {
+      targetAcc = (await db.query(`SELECT * FROM payment_accounts WHERE id=$1`, [accountId])).rows[0] || null;
+    } else if (recipientAcc) {
+      const allAccs = (await db.query(`SELECT * FROM payment_accounts`)).rows;
+      targetAcc = allAccs.find(a => a.method === c.bank && smsParsers.accountLastDigitsMatch(a.account_number, recipientAcc))
+        || allAccs.find(a => smsParsers.accountLastDigitsMatch(a.account_number, recipientAcc))
+        || null;
+    }
+    if (!agentName) agentName = targetAcc?.owner_label || party || 'Agent1';
+
+    const cur = await db.query(`SELECT value FROM system_settings WHERE key='owner_wallet_balance'`);
+    const before = r2(num(cur.rows[0]?.value || 0));
+    const after = entryType === 'AGENT_TO_OWNER' ? r2(before + amt) : r2(before - amt);
+
+    await db.query(
+      `INSERT INTO owner_agent_ledger (entry_type,method,agent_name,account_id,amount,bank_ref,owner_balance_before,owner_balance_after,raw_sms,notes,actor)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [entryType, c.bank, agentName, targetAcc?.id || null, amt, ref.toUpperCase(), before, after, rawSms.slice(0, 1000), `${c.bank} ${party} ${recipientAcc}`.trim(), req.actor]
+    );
+    await db.query(`INSERT INTO system_settings (key,value) VALUES ('owner_wallet_balance',$1) ON CONFLICT (key) DO UPDATE SET value=$1`, [String(after)]);
+    return { before, after, agentName, ref, amt, bank: c.bank, party, recipientAcc, postSmsBal };
+  });
+
+  alog(req, 'owner-send-sms', `${entryType} ${out.bank} ${out.amt} ref=${out.ref} agent=${out.agentName} bal=${out.after}`);
+  res.json({
+    success: true,
+    ...out,
+    ownerWalletBalance: out.after,
+    message: entryType === 'OWNER_TO_AGENT'
+      ? `Deducted ${fmt(out.amt)} ETB from Owner Wallet & credited ${out.agentName} float (Ref: ${out.ref})`
+      : `Added ${fmt(out.amt)} ETB returned by ${out.agentName} to Owner Wallet (Ref: ${out.ref})`
+  });
+}));
+
+app.post('/api/admin/check-withdrawal-sms', admin, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '').trim();
+  const smsRef = String(req.body.smsRef || req.body.payoutRef || '').trim().toUpperCase().slice(0, 64);
+  if (!txnId) throw new Biz('Withdrawal transaction ID required');
+  const w = (await pool.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL'`, [txnId])).rows[0];
+  if (!w) throw new Biz('Withdrawal not found', 404);
+  const customerName = await resolveWithdrawalCustomerName(w.user_id, req.body.customerName || req.body.name, w);
+  const m = await verifyWithdrawalWithGateway({
+    txnId, method: w.method, amount: w.amount, recipientAccount: w.sender_account, customerName, ref: smsRef, actor: req.actor, readOnly: true
+  });
+  res.json({ success: true, preview: m, customerName });
+}));
+
+app.post('/api/admin/match-withdrawal-sms', admin, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '').trim();
+  const smsRef = String(req.body.smsRef || req.body.payoutRef || '').trim().toUpperCase();
+  if (!txnId) throw new Biz('Withdrawal transaction ID required');
+  const w = (await pool.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL'`, [txnId])).rows[0];
+  if (!w) throw new Biz('Withdrawal not found', 404);
+  const customerName = await resolveWithdrawalCustomerName(w.user_id, req.body.customerName || req.body.name, w);
+  const m = await verifyWithdrawalWithGateway({
+    txnId, method: w.method, amount: w.amount, recipientAccount: w.sender_account, customerName, ref: smsRef, actor: req.actor, readOnly: false
+  });
+  if (!m.matched) throw new Biz(m.reason || 'No matching outgoing SMS found');
+  await pool.query(
+    `UPDATE transactions SET payout_ref=$1,payout_verified=TRUE,agent_assigned=COALESCE(NULLIF($2,''),agent_assigned),updated_at=NOW() WHERE txn_id=$3`,
+    [m.ref, m.agentName || '', txnId]
+  );
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'match-withdrawal-sms', `${txnId} <-> ${m.ref} (${m.agentName || 'Owner'})`);
+  res.json({ success: true, match: m, message: `Withdrawal ${txnId} verified against ${m.bank} SMS (${m.ref}, ${m.agentName || 'Owner'})` });
+}));
+
+app.get('/api/admin/users', admin, h(async (req, res) => {
+  const s = String(req.query.q || '').trim(), page = Math.max(0, parseInt(req.query.page || '0', 10) || 0);
+  const r = await pool.query(`SELECT u.*,(SELECT COUNT(*) FROM universal_bets b WHERE b.user_id=u.user_id) AS bet_count FROM users u
+    WHERE ($1::text='' OR u.user_id ILIKE $2 OR u.telegram_username ILIKE $2 OR u.full_name ILIKE $2) ORDER BY u.balance DESC LIMIT 100 OFFSET $3`, [s, `%${s}%`, page * 100]);
+  res.json({ success: true, users: r.rows.map(userRow), page });
+}));
+app.get('/api/admin/audit', admin, h(async (_q, res) => {
+  const r = await pool.query('SELECT * FROM admin_actions ORDER BY id DESC LIMIT 200');
+  res.json({ success: true, log: r.rows });
+}));
+
+app.post('/api/admin/approve-deposit', admin, h(async (req, res) => {
+  const txnId = String(req.body.txnId || ''); if (!txnId) throw new Biz('Transaction ID required');
+  const bankRef = String(req.body.bankRef || '').trim().slice(0, 40).toUpperCase() || null;   // bank/Telebirr reference: a reused one is rejected (409)
+  const out = await tx(async c => {
+    const t = (await c.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='DEPOSIT' AND status='PENDING' FOR UPDATE`, [txnId])).rows[0];
+    if (!t) throw new Biz('Deposit already processed or not found');
+    const amt = num(t.amount);
+    const dep = await applyDepositCredit(c, t.user_id, amt, txnId, 'DEPOSIT_APPROVE', req.actor);
+    await payAgent(c, t.agent_assigned || req.actor, amt);
+    await c.query(`UPDATE transactions SET status='APPROVED',remarks=$1,processed_by=$2,bank_txn_id=COALESCE($4,bank_txn_id),updated_at=NOW() WHERE txn_id=$3`, [`Approved by ${req.actor}`, req.actor, txnId, bankRef]);
+    return { amt, uid: t.user_id, ...dep };
+  });
+  if (out.bonusAmt > 0) vaultAdd({ bonus: out.bonusAmt });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'approve-deposit', `${txnId} ${out.amt}${out.bonusAmt > 0 ? ' +fdb ' + out.bonusAmt : ''} -> ${out.uid}`);
+  notify(out.uid, out.bonusAmt > 0
+    ? `Your deposit of ${fmt(out.amt)} ETB was approved + ${fmt(out.bonusAmt)} ETB (${out.pct}% First Deposit Bonus, ${CONFIG.WAGER_REQ_MULT}x wager) added!`
+    : `Your deposit of ${fmt(out.amt)} ETB was approved.`);
+  res.json({ success: true, bonusAwarded: out.bonusAmt, message: `Deposit ${txnId} approved (+${out.amt} ETB${out.bonusAmt > 0 ? ` + ${out.bonusAmt} ETB 20% bonus` : ''} to ${out.uid})` });
+}));
+app.post('/api/admin/reject-deposit', admin, h(async (req, res) => {
+  const reason = String(req.body.reason || 'Payment verification failed').slice(0, 200);
+  const r = await pool.query(`UPDATE transactions SET status='REJECTED',remarks=$1,processed_by=$2,updated_at=NOW() WHERE txn_id=$3 AND type='DEPOSIT' AND status='PENDING' RETURNING user_id,amount`,
+    [reason, req.actor, String(req.body.txnId || '')]);
+  if (!r.rowCount) throw new Biz('Deposit already processed or not found');
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'reject-deposit', req.body.txnId);
+  notify(r.rows[0].user_id, `Your deposit of ${fmt(r.rows[0].amount)} ETB was rejected.\nReason: ${reason}`);
+  res.json({ success: true, message: `Deposit ${req.body.txnId} rejected` });
+}));
+app.post('/api/admin/re-review-deposit', admin, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '').trim();
+  if (!txnId) throw new Biz('Transaction ID required');
+  const out = await tx(async c => {
+    const cur = (await c.query(`SELECT txn_id,status,remarks FROM transactions WHERE txn_id=$1 AND type='DEPOSIT' FOR UPDATE`, [txnId])).rows[0];
+    if (!cur) throw new Biz('Deposit not found', 404);
+    if (!['REJECTED', 'FAILED'].includes(String(cur.status || '').toUpperCase())) {
+      throw new Biz('Only REJECTED or FAILED deposits can be moved back for re-review');
+    }
+    const prevNote = String(cur.remarks || '').trim().slice(0, 120);
+    const note = `Re-review queued by ${req.actor}${prevNote ? ' | Prev: ' + prevNote : ''}`.slice(0, 200);
+    await c.query(
+      `UPDATE transactions SET status='PENDING',remarks=$1,processed_by=$2,updated_at=NOW() WHERE txn_id=$3 AND type='DEPOSIT'`,
+      [note, req.actor, txnId]
+    );
+    return { txnId, prevStatus: cur.status };
+  });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 're-review-deposit', `${txnId} (from ${out.prevStatus})`);
+  res.json({ success: true, message: `Deposit ${txnId} moved to Pending Deposits for manual review.` });
+}));
+app.post('/api/admin/approve-withdrawal', admin, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '');
+  const payoutRef = String(req.body.payoutRef || '').trim().toUpperCase().slice(0, 64);
+  if (!txnId) throw new Biz('Transaction ID required');
+  const row = await tx(async c => {
+    const cur = (await c.query(`SELECT user_id,amount,method,sender_account,recipient_name,status FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL' FOR UPDATE`, [txnId])).rows[0];
+    if (!cur || cur.status !== 'PENDING') throw new Biz('Withdrawal already processed or not found');
+    const fd = await checkUserFirstDeposit(c, cur.user_id);
+    if (!fd.ok) throw new Biz(ADMIN_NO_FIRST_DEP_MSG, 400, { code: 'NO_FIRST_DEPOSIT' });
+    const r = await c.query(`UPDATE transactions SET status='APPROVED',remarks=$1,processed_by=$2,updated_at=NOW() WHERE txn_id=$3 AND type='WITHDRAWAL' AND status='PENDING' RETURNING user_id,amount,method,sender_account,recipient_name`,
+      [`Payout completed by ${req.actor}`, req.actor, txnId]);
+    if (!r.rowCount) throw new Biz('Withdrawal already processed or not found');
+    return r.rows[0];
+  });
+  let matched = null;
+  try {
+    const customerName = await resolveWithdrawalCustomerName(row.user_id, req.body.customerName || req.body.name, row);
+    matched = await verifyWithdrawalWithGateway({
+      txnId, method: row.method, amount: row.amount, recipientAccount: row.sender_account, customerName, ref: payoutRef, actor: req.actor, readOnly: false
+    });
+    if (matched?.matched) {
+      await pool.query(`UPDATE transactions SET payout_ref=$1,payout_verified=TRUE,agent_assigned=COALESCE(NULLIF($2,''),agent_assigned) WHERE txn_id=$3`, [matched.ref, matched.agentName || '', txnId]);
+    } else if (payoutRef) {
+      await pool.query(`UPDATE transactions SET payout_ref=$1 WHERE txn_id=$2`, [payoutRef, txnId]);
+    }
+  } catch (_) {}
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'approve-withdrawal', `${txnId}${matched?.matched ? ' smsVerified=' + matched.ref : ''}`);
+  notify(row.user_id, `Your withdrawal of ${fmt(row.amount)} ETB was paid out via ${row.method}.`);
+  res.json({ success: true, payoutVerified: Boolean(matched?.matched), payoutRef: matched?.ref || payoutRef || '', match: matched || null, message: `Withdrawal ${txnId} marked completed${matched?.matched ? ' (SMS verified)' : ''}` });
+}));
+app.post('/api/admin/reject-withdrawal', admin, h(async (req, res) => {
+  const txnId = String(req.body.txnId || '');
+  const out = await tx(async c => {
+    const t = (await c.query(`SELECT * FROM transactions WHERE txn_id=$1 AND type='WITHDRAWAL' AND status='PENDING' FOR UPDATE`, [txnId])).rows[0];
+    if (!t) throw new Biz('Withdrawal not found or already processed');
+    const amt = num(t.amount), u = (await c.query('SELECT balance FROM users WHERE user_id=$1 FOR UPDATE', [t.user_id])).rows[0];
+    const before = num(u.balance), after = r2(before + amt);
+    await c.query('UPDATE users SET balance=$1 WHERE user_id=$2', [after, t.user_id]);
+    await c.query(`UPDATE transactions SET status='REJECTED',remarks=$1,processed_by=$2,updated_at=NOW() WHERE txn_id=$3`, [String(req.body.reason || 'Rejected by admin (refunded)').slice(0, 200), req.actor, txnId]);
+    await audit(c, t.user_id, 'WITHDRAWAL_REFUND', amt, before, after, txnId);
+    return { amt, uid: t.user_id };
+  });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'reject-withdrawal', `${txnId} refund ${out.amt}`);
+  notify(out.uid, `Your withdrawal of ${fmt(out.amt)} ETB was rejected and the money was returned to your balance.`);
+  res.json({ success: true, message: `Withdrawal ${txnId} rejected, ${out.amt} ETB refunded to ${out.uid}` });
+}));
+
+app.post('/api/admin/topup', admin, h(async (req, res) => {
+  const uid = String(req.body.userId || '').trim(), amt = r2(req.body.amount), ref = String(req.body.txnId || '').trim().toUpperCase() || null;
+  if (!uid || !(amt >= CONFIG.MIN_DEP && amt <= CONFIG.MAX_DEP)) throw new Biz('Valid user ID and amount required');
+  const out = await tx(async c => {
+    const u = (await c.query('SELECT * FROM users WHERE user_id=$1 FOR UPDATE', [uid])).rows[0];
+    if (!u) throw new Biz('User not found. Check the ID.', 404);
+    const id = newId('DEP');
+    await c.query(`INSERT INTO transactions (txn_id,user_id,username,type,method,amount,net_amount,bank_txn_id,status,processed_by,remarks)
+      VALUES ($1,$2,$3,'DEPOSIT','Manual_1Click',$4,$4,$5,'APPROVED',$6,'Manual top-up')`, [id, uid, u.telegram_username, amt, ref, req.actor]); // unique index rejects a reused bank reference
+    const dep = await applyDepositCredit(c, uid, amt, id, 'TOPUP', req.actor);
+    await payAgent(c, req.actor, amt);
+    return dep;
+  });
+  if (out.bonusAmt > 0) vaultAdd({ bonus: out.bonusAmt });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'topup', `${uid} ${amt}${out.bonusAmt > 0 ? ' +fdb ' + out.bonusAmt : ''} ref=${ref}`);
+  res.json({
+    success: true,
+    bonusAwarded: out.bonusAmt,
+    newBalance: out.after,
+    message: out.bonusAmt > 0
+      ? `Credited ${amt} ETB + ${out.bonusAmt} ETB (${out.pct}% First Deposit Bonus, ${CONFIG.WAGER_REQ_MULT}x wager) to player ${uid}`
+      : `Credited ${amt} ETB to player ${uid}`
+  });
+}));
+app.post('/api/admin/adjust-balance', admin, h(async (req, res) => {
+  const uid = String(req.body.userId || '').trim(), amt = r2(req.body.amount), action = req.body.action;
+  if (!uid || !(amt > 0) || amt > 1000000) throw new Biz('Valid user ID and positive amount required');
+  if (!['ADD', 'DEDUCT'].includes(action)) throw new Biz("Action must be 'ADD' or 'DEDUCT'");
+  await tx(async c => {
+    const u = (await c.query('SELECT balance FROM users WHERE user_id=$1 FOR UPDATE', [uid])).rows[0];
+    if (!u) throw new Biz('User not found', 404);
+    const before = num(u.balance), after = action === 'DEDUCT' ? Math.max(0, r2(before - amt)) : r2(before + amt), id = newId('ADJ');
+    await c.query('UPDATE users SET balance=$1 WHERE user_id=$2', [after, uid]);
+    await c.query(`INSERT INTO transactions (txn_id,user_id,type,method,amount,net_amount,status,remarks,processed_by) VALUES ($1,$2,'ADJUSTMENT','Adjustment',$3,$3,'APPROVED',$4,$5)`,
+      [id, uid, amt, String(req.body.reason || `${action} by admin`).slice(0, 200), req.actor]);
+    await audit(c, uid, `BALANCE_${action}`, amt, before, after, id);
+  });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'adjust-balance', `${uid} ${action} ${amt} ${req.body.reason || ''}`);
+  res.json({ success: true, message: `Adjusted ${amt} ETB (${action}) for ${uid}` });
+}));
+
+// Pays pct of each player's NEW net loss since the previous cashback (so it can never double-pay), with WAGER_REQ_MULT (50x) wagering.
+async function runCashback(pct, cutoff, actor, label) {
+  return tx(async c => {
+    const rows = (await c.query(`SELECT user_id,balance,(total_wagered-total_won) AS net_loss,COALESCE(cashback_settled_loss,0) AS settled FROM users
+      WHERE (total_wagered-total_won-COALESCE(cashback_settled_loss,0))>=$1 AND LOWER(status)='active' ORDER BY user_id FOR UPDATE`, [cutoff])).rows;
+    let n = 0, total = 0; const items = [];
+    for (const u of rows) {
+      const fresh = num(u.net_loss) - num(u.settled), cb = r2(fresh * pct); if (cb <= 0) continue;
+      const before = num(u.balance), after = r2(before + cb), wr = r2(cb * CONFIG.WAGER_REQ_MULT), id = newId('CB');
+      await c.query(`UPDATE users SET balance=$1,bonus_balance=bonus_balance+$2,wager_requirement_left=wager_requirement_left+$3,cashback_settled_loss=$4,last_cashback_at=NOW() WHERE user_id=$5`, [after, cb, wr, num(u.net_loss), u.user_id]);
+      await c.query(`INSERT INTO transactions (txn_id,user_id,type,method,amount,net_amount,status,remarks,processed_by) VALUES ($1,$2,'BONUS','Cashback',$3,$3,'APPROVED',$4,$5)`, [id, u.user_id, cb, label, actor]);
+      await audit(c, u.user_id, 'CASHBACK', cb, before, after, id);
+      n++; total += cb; items.push({ uid: u.user_id, cb, loss: r2(fresh) });
+    }
+    await c.query('UPDATE casino_vault SET total_bonus_awarded=total_bonus_awarded+$1 WHERE id=1', [total]);
+    return { n, total, items };
+  });
+}
+async function notifyCashback(items, percent) {   // not inside the transaction; paced to stay under Telegram's rate limit
+  for (const it of items.slice(0, 5000)) {
+    await notify(it.uid, `Cashback: ${fmt(it.cb)} ETB (${percent}% of your net loss of ${fmt(it.loss)} ETB) was added to your bonus credit. ${CONFIG.WAGER_REQ_MULT}x wagering applies.`);
+    await new Promise(r => setTimeout(r, 60));
+  }
+}
+app.post('/api/admin/distribute-cashback', admin, h(async (req, res) => {
+  const pct = Number(req.body.percentage) / 100, cutoff = Number(req.body.minLoss || 100);
+  if (!(pct > 0 && pct <= 0.5)) throw new Biz('Percentage must be between 1 and 50');
+  const out = await runCashback(pct, cutoff, req.actor, `${req.body.percentage}% cashback (${CONFIG.WAGER_REQ_MULT}x wager)`);
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'cashback', `${req.body.percentage}% -> ${out.n} players, ${out.total.toFixed(2)} ETB`);
+  notifyCashback(out.items, req.body.percentage);
+  res.json({ success: true, message: `Distributed ${out.total.toFixed(2)} ETB cashback to ${out.n} players (${CONFIG.WAGER_REQ_MULT}x wagering applies)` });
+}));
+
+let cashbackFailedAt = 0;
+let cashbackDoneDate = '';
+async function cashbackTick() {
+  if (!schemaReady || !CASHBACK.auto || Date.now() - cashbackFailedAt < 10 * 60e3) return;
+  if (!cashbackDue(new Date(), cashbackDoneDate, CASHBACK.hour)) return;
+  const last = (await pool.query(`SELECT value FROM system_settings WHERE key='cashback_last_run'`)).rows[0];
+  const lastVal = last ? last.value : '';
+  const key = cashbackDue(new Date(), lastVal, CASHBACK.hour);
+  if (!key) { cashbackDoneDate = lastVal; return; }
+  await pool.query(`INSERT INTO system_settings (key,value) VALUES ('cashback_last_run','') ON CONFLICT (key) DO NOTHING`);
+  const claim = await pool.query(`UPDATE system_settings SET value=$1 WHERE key='cashback_last_run' AND value<>$1`, [key]);   // atomic: only one run per day
+  if (claim.rowCount !== 1) { cashbackDoneDate = key; return; }
+  try {
+    const base = await pool.query(`INSERT INTO system_settings (key,value) VALUES ('cashback_baseline','done') ON CONFLICT (key) DO NOTHING RETURNING key`);
+    if (base.rowCount === 1) {   // first ever run: today's starting line, so old losses are never paid retroactively
+      await pool.query(`UPDATE users SET cashback_settled_loss=GREATEST(0,total_wagered-total_won)`);
+      cashbackDoneDate = key;
+      console.log('Auto cashback: starting line set, the first payout is tomorrow'); return;
+    }
+    const out = await runCashback(CASHBACK.percent / 100, CASHBACK.minLoss, 'AUTO', `${CASHBACK.percent}% daily cashback`);
+    cashbackDoneDate = key;
+    console.log(`Auto cashback ${key}: ${out.total.toFixed(2)} ETB to ${out.n} players`);
+    notifyAdmins(`Daily cashback paid: ${fmt(out.total)} ETB to ${out.n} players (${CASHBACK.percent}%)`);
+    notifyCashback(out.items, CASHBACK.percent);
+  } catch (e) {
+    cashbackFailedAt = Date.now(); console.error('auto cashback failed:', e.message);
+    await pool.query(`UPDATE system_settings SET value='' WHERE key='cashback_last_run' AND value=$1`, [key]).catch(() => {});
+  }
+}
+setInterval(() => cashbackTick().catch(e => console.error('cashback tick:', e.message)), 60e3).unref();
+
+app.post('/api/admin/create-promo', admin, h(async (req, res) => {
+  const code = String(req.body.code || '').trim().toUpperCase().slice(0, 40), amt = r2(req.body.bonusAmount), max = parseInt(req.body.maxUses || 100, 10);
+  if (!code || !(amt > 0 && amt <= 10000) || !(max > 0)) throw new Biz('Valid code, bonus amount and max uses required');
+  await pool.query('INSERT INTO promo_codes (code,bonus_amount,max_uses) VALUES ($1,$2,$3)', [code, amt, max]);
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'create-promo', `${code} +${amt} x${max}`);
+  res.json({ success: true, message: `Promo ${code} created (+${amt} ETB)` });
+}));
+app.post('/api/admin/toggle-promo', admin, h(async (req, res) => {
+  const code = String(req.body.code || '').trim().toUpperCase().slice(0, 40);
+  if (!code) throw new Biz('Promo code required');
+  const r = await pool.query(`UPDATE promo_codes SET is_active=NOT is_active WHERE code=$1 RETURNING code,is_active`, [code]);
+  if (!r.rowCount) throw new Biz('Promo code not found', 404);
+  const on = Boolean(r.rows[0].is_active);
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'toggle-promo', `${code} -> ${on ? 'active' : 'off'}`);
+  res.json({ success: true, code, isActive: on, message: `Promo ${code} is now ${on ? 'active' : 'disabled'}` });
+}));
+app.post('/api/admin/reward-users', admin, h(async (req, res) => {
+  const ids = Array.isArray(req.body.userIds) ? [...new Set(req.body.userIds.map(String))].slice(0, 500) : [], amt = r2(req.body.rewardAmount);
+  if (!ids.length || !(amt > 0 && amt <= 1000)) throw new Biz('Valid user IDs (max 500) and amount (max 1000) required');
+  const wr = r2(amt * CONFIG.WAGER_REQ_MULT);
+  const n = await tx(async c => {
+    let count = 0;
+    for (const uid of ids) {
+      const r = await c.query(`UPDATE users SET balance=balance+$1,bonus_balance=bonus_balance+$1,wager_requirement_left=wager_requirement_left+$2 WHERE user_id=$3 RETURNING balance`, [amt, wr, uid]);
+      if (r.rows.length) { const a = num(r.rows[0].balance); await audit(c, uid, 'BATCH_REWARD', amt, r2(a - amt), a, 'ADMIN_BATCH'); count++; }
+    }
+    await c.query('UPDATE casino_vault SET total_bonus_awarded=total_bonus_awarded+$1 WHERE id=1', [amt * count]);
+    return count;
+  });
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'reward-users', `${n} players x ${amt}`);
+  res.json({ success: true, message: `Rewarded ${n} players with ${amt} ETB each (wager ${wr} ETB)` });
+}));
+app.post('/api/admin/update-settings', admin, h(async (req, res) => {
+  const norm = v => { const x = parseFloat(v); return x > 1 ? x / 100 : x; };
+  const saveKey = (k, val) => pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, String(val)]);
+  const { targetRtp, agentCommission, kenoRtp, buffaloRtp, welcomeBonus, referralBonus, cashbackPercent, firstDepBonusPct, firstDepBonusMin, wagerReqMult } = req.body;
+  if (kenoRtp !== undefined) {
+    const v = norm(kenoRtp); if (!(v >= 0.5 && v <= 0.99)) throw new Biz('Keno RTP must be between 50% and 99%');
+    CONFIG.KENO_RTP = v; await saveKey('keno_rtp', v);
+  }
+  if (buffaloRtp !== undefined) {
+    const v = norm(buffaloRtp); if (!(v >= 0.5 && v <= 0.99)) throw new Biz('Young Buffalo RTP must be between 50% and 99%');
+    CONFIG.BUFFALO_RTP = v; await saveKey('buffalo_rtp', v);
+  }
+  if (targetRtp !== undefined) {
+    const v = norm(targetRtp); if (!(v >= 0.5 && v <= 0.99)) throw new Biz('RTP must be between 50% and 99%');
+    CONFIG.TARGET_RTP = v; await saveKey('target_rtp', v);
+  }
+  if (agentCommission !== undefined) {
+    const v = norm(agentCommission); if (!(v >= 0 && v <= 0.2)) throw new Biz('Commission must be between 0% and 20%');
+    CONFIG.AGENT_COMMISSION = v; await saveKey('agent_commission', v);
+  }
+  if (welcomeBonus !== undefined) {
+    const v = r2(welcomeBonus); if (!Number.isFinite(v) || v < 0 || v > 500) throw new Biz('Welcome bonus must be 0 to 500 ETB');
+    CONFIG.WELCOME_BONUS = v; await saveKey('welcome_bonus', v);
+  }
+  if (referralBonus !== undefined) {
+    const v = r2(referralBonus); if (!Number.isFinite(v) || v < 0 || v > 1000) throw new Biz('Referral bonus must be 0 to 1000 ETB');
+    CONFIG.REFERRAL_BONUS = v; await saveKey('referral_bonus', v);
+  }
+  if (cashbackPercent !== undefined) {
+    const v = r2(cashbackPercent); if (!Number.isFinite(v) || v < 1 || v > 50) throw new Biz('Cashback % must be 1 to 50');
+    CASHBACK.percent = v; await saveKey('cashback_percent', v);
+  }
+  if (firstDepBonusPct !== undefined) {
+    const v = r2(firstDepBonusPct); if (!Number.isFinite(v) || v < 0 || v > 200) throw new Biz('First deposit bonus % must be 0 to 200');
+    CONFIG.FIRST_DEP_BONUS_PCT = v; await saveKey('first_dep_bonus_pct', v);
+  }
+  if (firstDepBonusMin !== undefined) {
+    const v = r2(firstDepBonusMin); if (!Number.isFinite(v) || v < 50 || v > 50000) throw new Biz('First deposit min must be 50 to 50000 ETB');
+    CONFIG.FIRST_DEP_BONUS_MIN = v; await saveKey('first_dep_bonus_min', v);
+  }
+  if (wagerReqMult !== undefined) {
+    const v = Math.round(Number(wagerReqMult)); if (!Number.isFinite(v) || v < 1 || v > 100) throw new Biz('Bonus wager multiplier must be 1x to 100x');
+    CONFIG.WAGER_REQ_MULT = v; await saveKey('wager_req_mult', v);
+  }
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'update-settings', JSON.stringify({ targetRtp, kenoRtp, buffaloRtp, agentCommission, welcomeBonus, referralBonus, cashbackPercent, firstDepBonusPct, firstDepBonusMin, wagerReqMult }));
+  res.json({ success: true, message: 'Settings saved & applied immediately' });
+}));
+app.post('/api/admin/user-status', admin, h(async (req, res) => {
+  const status = String(req.body.status || '').toLowerCase();
+  if (!['active', 'suspended', 'banned'].includes(status)) throw new Biz('Invalid status');
+  const r = await pool.query('UPDATE users SET status=$1 WHERE user_id=$2', [status, String(req.body.userId)]);
+  if (!r.rowCount) throw new Biz('User not found', 404);
+  cacheInvalidate('admin:dashboard');
+  alog(req, 'user-status', `${req.body.userId} -> ${status}`); res.json({ success: true, message: `User status changed to ${status}` });
+}));
+
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log('Shutting down, saving stats...');
+  try { await flushVault(); } catch (_) {}
+  try { await sportsbook.persistIfDirty(true); } catch (_) {}
+  try { if (typeof pool.end === 'function') await pool.end(); } catch (_) {}
+  try { server.close(); } catch (_) {}
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
+process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
+const PORT = ENV.PORT || 3000;
+ensureSchema()
+  .then(closeLegacyRounds)
+  .then(loadSettings)
+  .then(refreshVaultCache)
+  .then(hydrateChatBuffer)
+  .then(() => sportsbook.restoreFixtures().then(() => sportsbook.startTick()).catch(() => sportsbook.startTick()))
+  .then(() => gameShared.crashEngine.seedHistories().catch(() => {}))
+  .then(() => runTwelveHourAuditAndPrune(pool).catch(e => console.warn('startup 12h audit:', e.message)))
+  .finally(() => {
+    schemaReady = true;
+    smsVerifier.startCbeBackgroundResolver();
+    setInterval(() => processAutoPaidWithdrawals().catch(() => {}), AUTO_WITHDRAWAL_POLL_MS).unref();
+    server.listen(PORT, '0.0.0.0', () => console.log(`Donkiy Bet server on 0.0.0.0:${PORT}`));
+  });

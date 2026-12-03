@@ -1,0 +1,1510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Donkiy Bet · Command Center 2027</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <script src="/assets/donkiy-art.js"></script>
+  <style>
+    :root{
+      --bg:#090b10;--bg2:#0d1017;--card:#121622;--card2:#161b29;--tx:#f8fafc;--mu:#94a3b8;
+      --bd:rgba(255,255,255,.08);--bd2:rgba(255,255,255,.15);--ac:#14c38e;--ac2:#0fa376;
+      --gold:#f5a623;--gold2:#d97706;--rd:#f43f5e;--am:#f5a623;--bl:#38bdf8;--cy:#2dd4bf;--pu:#a78bfa;
+      --sh:0 18px 42px rgba(0,0,0,.52);--r:14px
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 'DM Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+    h1,h2,h3,.brand-head h2,.kpi .v{font-family:'Bricolage Grotesque','DM Sans',sans-serif}
+    .mono,code{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
+    .tabular{font-variant-numeric:tabular-nums}
+    .dk-svg-ico{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;line-height:0}
+
+    /* Login Shell */
+    .auth-shell{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(ellipse at top,rgba(245,166,35,.14),transparent 52%),radial-gradient(ellipse at bottom right,rgba(20,195,142,.08),transparent 50%),var(--bg)}
+    #login{width:100%;max-width:410px;background:var(--card);border:1px solid var(--bd2);border-radius:20px;padding:24px;box-shadow:var(--sh)}
+    .brand-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+    .brand-logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(145deg,#161b29,#0d1017);border:1px solid rgba(245,166,35,.38);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(245,166,35,.18);flex-shrink:0}
+    .brand-head h2{margin:0;font-size:19px;font-weight:800;letter-spacing:-.02em}
+    .brand-head small{display:block;color:var(--mu);font-size:12px;margin-top:2px}
+    .role-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--bg2);border:1px solid var(--bd);border-radius:12px;padding:4px;margin-bottom:14px}
+    .role-tab{border:0;background:transparent;color:var(--mu);padding:9px 8px;border-radius:9px;font-weight:700;font-size:12.5px;cursor:pointer;transition:.18s;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+    .role-tab.on{background:var(--card2);color:var(--tx);box-shadow:0 2px 10px rgba(0,0,0,.32);border:1px solid var(--bd2)}
+    .role-tab.on.agent{color:var(--gold);border-color:rgba(245,166,35,.32)}
+    .role-tab.on.admin{color:var(--ac);border-color:rgba(20,195,142,.32)}
+
+    .pin-wrap{position:relative;display:flex;align-items:center;margin:4px 0 8px}
+    .pin-wrap input{margin:0;padding-right:84px}
+    .pin-actions{position:absolute;right:6px;display:flex;gap:4px}
+    .pin-ico{border:1px solid var(--bd);background:var(--card2);color:var(--tx);border-radius:7px;min-width:32px;height:32px;cursor:pointer;font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+    .pin-ico:hover{border-color:var(--gold)}
+    .pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 12px}
+    .pin-key{border:1px solid var(--bd);background:var(--bg2);color:var(--tx);border-radius:10px;min-height:42px;font-size:16px;font-weight:700;cursor:pointer;font-family:'JetBrains Mono',monospace;transition:.12s}
+    .pin-key:hover{border-color:rgba(245,166,35,.35);background:var(--card2)}
+    .pin-key:active{transform:scale(.97)}
+    .pin-key.fn{font-size:12px;color:var(--mu);font-family:'DM Sans',sans-serif}
+
+    /* App Shell */
+    .shell{display:none;min-height:100vh}
+    .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:10px 16px;background:rgba(13,16,23,.9);backdrop-filter:blur(16px);border-bottom:1px solid var(--bd)}
+    .topbar h1{font-size:16px;font-weight:800;margin:0;flex:1;display:flex;align-items:center;gap:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.02em}
+    .layout{display:flex;min-height:calc(100vh - 56px)}
+    .sidebar{display:none;width:242px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--bd);padding:14px 10px;flex-direction:column;gap:4px;position:sticky;top:56px;height:calc(100vh - 56px);overflow-y:auto}
+    .side-btn{width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--mu);font-size:13px;font-weight:600;cursor:pointer;text-align:left;transition:.15s}
+    .side-btn:hover{background:var(--card);color:var(--tx)}
+    .side-btn.on{background:rgba(245,166,35,.13);color:var(--gold);font-weight:700;border-color:rgba(245,166,35,.32)}
+    .side-btn .ico{display:inline-flex;align-items:center;justify-content:center;width:22px;flex-shrink:0}
+    .side-btn .cnt{margin-left:auto;background:var(--rd);color:#fff;font-size:10.5px;font-weight:800;padding:1px 7px;border-radius:999px}
+    .content{flex:1;min-width:0;padding:16px;max-width:1360px;margin:0 auto;padding-bottom:92px}
+    nav.mob-dock{position:fixed;bottom:0;left:0;right:0;display:flex;overflow-x:auto;background:rgba(13,16,23,.96);backdrop-filter:blur(16px);border-top:1px solid var(--bd);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));z-index:22}
+    nav.mob-dock button{flex:1;min-width:70px;border:0;background:none;color:var(--mu);font-size:10px;font-weight:600;padding:5px 4px;cursor:pointer;position:relative;display:flex;flex-direction:column;align-items:center;gap:3px}
+    nav.mob-dock button span{display:inline-flex;align-items:center;justify-content:center}
+    nav.mob-dock button.on{color:var(--gold);font-weight:800}
+    nav.mob-dock i{position:absolute;top:1px;right:12px;background:var(--rd);color:#fff;font-style:normal;font-size:10px;font-weight:800;border-radius:9px;padding:0 5px}
+    @media(min-width:960px){
+      .sidebar{display:flex}
+      nav.mob-dock{display:none}
+      .content{padding:20px 24px 36px}
+    }
+
+    /* Cards, Grids, Tables */
+    .g{display:grid;gap:12px;grid-template-columns:repeat(2,1fr);margin-bottom:14px}
+    @media(min-width:720px){.g{grid-template-columns:repeat(4,1fr)}}
+    .g2cols{display:grid;gap:12px;grid-template-columns:1fr;margin-bottom:14px}
+    @media(min-width:860px){.g2cols{grid-template-columns:1.25fr 1fr}}
+    .c{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:15px;margin-bottom:14px;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+    .g .c{margin:0}
+    .kpi{position:relative;overflow:hidden}
+    .kpi::after{content:'';position:absolute;inset:0 auto auto 0;width:100%;height:2px;background:linear-gradient(90deg,rgba(245,166,35,.45),rgba(20,195,142,.25),transparent);pointer-events:none}
+    .kpi .k{color:var(--mu);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+    .kpi .v{font-size:21px;font-weight:800;margin-top:5px;font-variant-numeric:tabular-nums}
+    .kpi .sub{font-size:11.5px;color:var(--mu);margin-top:3px}
+    h2{font-size:15.5px;font-weight:800;margin:0 0 10px;letter-spacing:-.015em;display:flex;align-items:center;gap:7px}
+    h3{font-size:13.5px;font-weight:700;margin:0 0 8px}
+    .k{color:var(--mu);font-size:12px}
+
+    .tw{overflow-x:auto}
+    table{border-collapse:collapse;width:100%}
+    th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--bd);white-space:nowrap;font-size:13px}
+    th{color:var(--mu);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+
+    .b{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(255,255,255,.07);border:1px solid var(--bd)}
+    .ok{background:rgba(20,195,142,.15);color:var(--ac);border-color:rgba(20,195,142,.3)}
+    .no{background:rgba(244,63,94,.16);color:#fda4af;border-color:rgba(244,63,94,.3)}
+    .wa{background:rgba(245,166,35,.15);color:var(--gold);border-color:rgba(245,166,35,.32)}
+    .in{background:rgba(56,189,248,.14);color:var(--bl);border-color:rgba(56,189,248,.28)}
+    .pu{background:rgba(167,139,250,.16);color:var(--pu);border-color:rgba(167,139,250,.28)}
+
+    button.a{border:0;border-radius:9px;padding:7px 12px;margin:2px;cursor:pointer;color:#fff;background:#0284c7;font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;transition:.14s}
+    button.a.g2{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#041c13}
+    button.a.r{background:var(--rd)}
+    button.a.am{background:linear-gradient(135deg,var(--gold),var(--gold2));color:#160d00}
+    button.a.m{background:var(--card2);color:var(--tx);border:1px solid var(--bd2)}
+    button.a:hover:not(:disabled){filter:brightness(1.07)}
+    button.a:disabled{opacity:.5;cursor:not-allowed}
+
+    input,select,textarea{width:100%;background:var(--bg2);color:var(--tx);border:1px solid var(--bd2);border-radius:10px;padding:10px 12px;font:inherit;font-size:14px;margin:4px 0 9px;outline:none}
+    input:focus,select:focus,textarea:focus{border-color:var(--gold)}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px}
+    .toolbar input,.toolbar select{width:auto;min-width:160px;margin:0;padding:8px 10px;font-size:13px}
+    .li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--bd)}
+    .li:last-child{border-bottom:0}
+    .bar{height:8px;background:var(--bg2);border-radius:999px;margin:5px 0 11px;overflow:hidden}
+    .bar i{display:block;height:8px;border-radius:999px;background:var(--ac)}
+    code{background:var(--bg2);border:1px solid var(--bd);padding:2px 6px;border-radius:6px;word-break:break-all;font-size:12px}
+    .quick-strip{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+    .range-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
+    .range-pills{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+    .range-chip{border:1px solid var(--bd2);background:var(--bg2);color:var(--mu);border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;transition:.15s;font-family:'JetBrains Mono',monospace}
+    .range-chip:hover{color:var(--tx);border-color:var(--gold)}
+    .range-chip.on{background:linear-gradient(135deg,var(--gold),var(--gold2));color:#160d00;border-color:var(--gold);font-weight:800}
+    .scroll-box{max-height:360px;overflow:auto;border:1px solid var(--bd);border-radius:10px}
+    .scroll-box table th{position:sticky;top:0;background:var(--card);z-index:2}
+    .scroll-box table th,.scroll-box table td{padding:7px 6px;font-size:12px}
+    .scroll-box button.a{padding:5px 8px;font-size:11.5px;margin:1px}
+
+    /* Modals & Toasts */
+    #md{position:fixed;inset:0;background:rgba(4,6,11,.78);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;z-index:40;padding:16px}
+    #md>div{background:var(--card);border:1px solid var(--bd2);border-radius:16px;padding:18px;width:100%;max-width:440px;max-height:90vh;overflow:auto;box-shadow:var(--sh)}
+    #ts{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:var(--ac);color:#041c13;padding:10px 18px;border-radius:999px;display:none;z-index:50;max-width:92%;text-align:center;font-weight:800;font-size:13px;box-shadow:var(--sh)}
+    #ts.err{background:var(--rd);color:#fff}
+
+    @media(max-width:700px){
+      table{min-width:0}
+      tr.h{display:none}
+      tr{display:block;border:1px solid var(--bd);border-radius:12px;margin-bottom:10px;padding:8px 12px;background:var(--card2)}
+      td{display:flex;justify-content:space-between;align-items:center;gap:10px;border:0;padding:5px 0;white-space:normal;text-align:right;flex-wrap:wrap}
+      td::before{content:attr(data-l);color:var(--mu);font-size:11.5px;font-weight:700;text-align:left}
+    }
+  </style>
+</head>
+<body>
+
+<div class="auth-shell" id="authShell">
+  <div id="login">
+    <div class="brand-head">
+      <div class="brand-logo" id="authBrandCrest"></div>
+      <div>
+        <h2>Donkiy Bet Control 2027</h2>
+        <small>Master Admin &amp; Withdrawal Agent Portal</small>
+      </div>
+    </div>
+
+    <div class="role-tabs" role="tablist">
+      <button type="button" class="role-tab admin on" id="tabAdminRole" data-role="admin">Master Admin</button>
+      <button type="button" class="role-tab agent" id="tabAgentRole" data-role="agent">Withdrawal Agent</button>
+    </div>
+
+    <div id="agentSetupBox" style="display:none;background:rgba(245,166,35,.1);border:1px solid rgba(245,166,35,.35);border-radius:12px;padding:12px;margin-bottom:12px">
+      <div style="font-weight:800;font-size:13px;color:var(--am);margin-bottom:4px">First-Time Withdrawal Agent Setup</div>
+      <p class="k" style="margin:0 0 8px">No Withdrawal Agent PIN is configured yet. Create a dedicated PIN for withdrawal-only agents (different from Master Admin PIN).</p>
+      <input id="setupAgentPin1" type="password" placeholder="New Agent PIN (4+ chars)">
+      <input id="setupAgentPin2" type="password" placeholder="Confirm Agent PIN">
+      <button type="button" class="a am" style="width:100%;justify-content:center;min-height:40px" id="btnSetupAgentPin">Save Agent PIN &amp; Sign In</button>
+    </div>
+
+    <label class="k" id="lnameLbl">Operator name (logged in audit trail)</label>
+    <input id="lname" placeholder="e.g. Aymen / Cashier1" autocomplete="off">
+
+    <label class="k" id="lpinLbl">Master Admin PIN (numbers or text)</label>
+    <div class="pin-wrap">
+      <input id="lpin" type="password" inputmode="text" placeholder="Enter Master Admin PIN" autocomplete="current-password">
+      <div class="pin-actions">
+        <button type="button" class="pin-ico" id="ltoggle" title="Show/Hide PIN" aria-label="Show or hide PIN"></button>
+        <button type="button" class="pin-ico" id="lclear" title="Clear PIN" aria-label="Clear PIN"></button>
+      </div>
+    </div>
+
+    <div class="pin-pad" id="lpad" aria-label="PIN Keypad">
+      <button type="button" class="pin-key" data-k="1">1</button>
+      <button type="button" class="pin-key" data-k="2">2</button>
+      <button type="button" class="pin-key" data-k="3">3</button>
+      <button type="button" class="pin-key" data-k="4">4</button>
+      <button type="button" class="pin-key" data-k="5">5</button>
+      <button type="button" class="pin-key" data-k="6">6</button>
+      <button type="button" class="pin-key" data-k="7">7</button>
+      <button type="button" class="pin-key" data-k="8">8</button>
+      <button type="button" class="pin-key" data-k="9">9</button>
+      <button type="button" class="pin-key fn" data-k="clear">Clear</button>
+      <button type="button" class="pin-key" data-k="0">0</button>
+      <button type="button" class="pin-key fn" data-k="bksp">Del</button>
+    </div>
+
+    <button class="a g2" style="width:100%;min-height:44px;justify-content:center;font-size:14px" id="lbtn">Sign in</button>
+    <p class="k" id="lerr" style="color:var(--rd);min-height:18px;margin:8px 0 0"></p>
+  </div>
+</div>
+
+<div class="shell" id="app">
+  <header class="topbar">
+    <h1><span id="topBrandCrest"></span> <span id="topTitle">Donkiy Bet Admin</span> <span class="b ok" id="roleBadge">Master Admin</span></h1>
+    <span class="b in" id="upd">…</span>
+    <button class="a m" id="btnTopRefresh" data-act="refresh" title="Refresh data">Refresh</button>
+    <button class="a r" id="btnTopLogout" data-act="logout">Exit</button>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="content" id="v"></main>
+  </div>
+  <nav class="mob-dock" id="nav"></nav>
+</div>
+
+<div id="md"><div id="mb"></div></div>
+<div id="ts"></div>
+
+<script>
+const API = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('api');
+    if (q && /^https?:\/\//i.test(q)) return q.replace(/\/+$/, '');
+  } catch (_) {}
+  return window.location.origin;
+})();
+
+const Art = window.DonkiyArt || { crestSvg: () => '', icon: () => '' };
+const dkIco = (n, s = 15) => Art.icon ? Art.icon(n, s) : '';
+if (document.getElementById('authBrandCrest')) document.getElementById('authBrandCrest').innerHTML = Art.crestSvg ? Art.crestSvg(28) : '';
+if (document.getElementById('topBrandCrest')) document.getElementById('topBrandCrest').innerHTML = Art.crestSvg ? Art.crestSvg(24) : '';
+if (document.getElementById('tabAdminRole')) document.getElementById('tabAdminRole').innerHTML = `${dkIco('crown', 14)} Master Admin`;
+if (document.getElementById('tabAgentRole')) document.getElementById('tabAgentRole').innerHTML = `${dkIco('wallet', 14)} Withdrawal Agent`;
+if (document.getElementById('ltoggle')) document.getElementById('ltoggle').innerHTML = dkIco('eye', 15);
+if (document.getElementById('lclear')) document.getElementById('lclear').innerHTML = dkIco('close', 14);
+if (document.getElementById('btnTopRefresh')) document.getElementById('btnTopRefresh').innerHTML = `${dkIco('refresh', 14)} Refresh`;
+if (document.getElementById('btnTopLogout')) document.getElementById('btnTopLogout').innerHTML = `${dkIco('door', 14)} Exit`;
+
+const pathLow = location.pathname.toLowerCase();
+const urlMode = new URLSearchParams(location.search).get('mode');
+let LOGIN_MODE = (pathLow.includes('/agent') || urlMode === 'agent') ? 'agent' : 'admin';
+
+let PIN = '', ACTOR = 'Admin', ROLE = 'admin';
+let D = null, AG = null, U = null, SQ = '', AL = [], BOT = null, SM = null, FR = null;
+let page = 'Overview', prev = { d: 0, w: 0 };
+let adminRange = 'all', userListQ = '', selectedBetUser = 'ALL', betListQ = '';
+let wdFilterQ = '', wdFilterMethod = 'ALL', depFilterQ = '', depFilterMethod = 'ALL', depStatusFilter = 'ALL', rejDepFilterQ = '', userStatusFilter = 'ALL', betGameFilter = 'ALL', auditFilterQ = '', smsFilterQ = '';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const etb = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ETB';
+const ago = ts => { const s = (Date.now() - new Date(ts)) / 1000; return s < 60 ? 'now' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'; };
+const fmtTime = ts => {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString([], { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+};
+const BC = { approved: 'ok', active: 'ok', won: 'ok', verified: 'ok', yes: 'ok', pending: 'wa', failed: 'wa', suspended: 'wa', rejected: 'no', banned: 'no', lost: 'no', no: 'm' };
+const badge = (t, c) => `<span class="b ${c || BC[String(t).toLowerCase()] || ''}">${esc(t)}</span>`;
+const btn = (l, act, data = {}, c = '') => `<button type="button" class="a ${c}" data-act="${act}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}>${l}</button>`;
+const btnDis = (l, title = '') => `<button type="button" class="a m" disabled title="${esc(title)}">${l}</button>`;
+const tbl = (h, r) => `<div class="tw"><table><tr class="h">${h.map(x => `<th>${x}</th>`).join('')}</tr>${r.map(x => `<tr>${x.map((c, j) => `<td data-l="${h[j]}">${c}</td>`).join('')}</tr>`).join('')}</table></div>`;
+const empty = t => `<p class="k">${t}</p>`;
+
+function toast(m, err) {
+  const t = $('#ts'); t.textContent = m; t.className = err ? 'err' : '';
+  t.style.display = 'block'; clearTimeout(t.h);
+  t.h = setTimeout(() => t.style.display = 'none', 3200);
+}
+function beep() {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = 880; g.gain.value = .07; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .22);
+  } catch (_) {}
+}
+function downloadCsv(filename, headers, rows) {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(q).join(','), ...rows.map(r => r.map(q).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+// ---------- Role Tabs & Setup ----------
+function setLoginMode(mode) {
+  LOGIN_MODE = mode === 'agent' ? 'agent' : 'admin';
+  $('#tabAdminRole').classList.toggle('on', LOGIN_MODE === 'admin');
+  $('#tabAgentRole').classList.toggle('on', LOGIN_MODE === 'agent');
+  $('#lerr').textContent = '';
+  if (LOGIN_MODE === 'agent') {
+    $('#lpinLbl').textContent = 'Withdrawal Agent PIN';
+    $('#lpin').placeholder = 'Enter Withdrawal Agent PIN';
+    $('#lbtn').className = 'a am';
+    $('#lbtn').textContent = 'Sign in as Withdrawal Agent';
+    checkAgentPinStatus();
+  } else {
+    $('#agentSetupBox').style.display = 'none';
+    $('#lpinLbl').textContent = 'Master Admin PIN (numbers or text)';
+    $('#lpin').placeholder = 'Enter Master Admin PIN';
+    $('#lbtn').className = 'a g2';
+    $('#lbtn').textContent = 'Sign in as Master Admin';
+  }
+}
+$('#tabAdminRole').onclick = () => setLoginMode('admin');
+$('#tabAgentRole').onclick = () => setLoginMode('agent');
+
+async function checkAgentPinStatus() {
+  try {
+    const r = await fetch(API + '/api/agent/pin-status');
+    const d = await r.json();
+    if (LOGIN_MODE === 'agent' && d.success && !d.configured) {
+      $('#agentSetupBox').style.display = 'block';
+    } else {
+      $('#agentSetupBox').style.display = 'none';
+    }
+  } catch (_) {}
+}
+
+$('#btnSetupAgentPin').onclick = async () => {
+  const p1 = $('#setupAgentPin1').value.trim();
+  const p2 = $('#setupAgentPin2').value.trim();
+  if (p1.length < 4) return $('#lerr').textContent = 'Agent PIN must be at least 4 characters';
+  if (p1 !== p2) return $('#lerr').textContent = 'Agent PINs do not match';
+  $('#btnSetupAgentPin').disabled = true;
+  try {
+    const r = await fetch(API + '/api/agent/setup-pin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: p1 })
+    });
+    const d = await r.json();
+    if (!d.success) { $('#lerr').textContent = d.message || 'Setup failed'; return; }
+    toast(d.message || 'Agent PIN configured');
+    $('#agentSetupBox').style.display = 'none';
+    $('#lpin').value = p1;
+    await login();
+  } catch (_) {
+    $('#lerr').textContent = 'Network error configuring PIN';
+  } finally {
+    $('#btnSetupAgentPin').disabled = false;
+  }
+};
+
+// ---------- API ----------
+async function call(path, method = 'GET', body) {
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (ROLE === 'agent' || path.startsWith('/api/agent/')) headers['x-agent-token'] = PIN;
+    else headers['x-admin-token'] = PIN;
+    const r = await fetch(API + path, {
+      method, headers,
+      body: body ? JSON.stringify({ ...body, actor: ACTOR }) : undefined
+    });
+    const d = await r.json().catch(() => ({ success: false, message: 'Bad response from server' }));
+    if (r.status === 403 || r.status === 429) {
+      if ((D || AG) && !path.startsWith('/api/auth/')) logout();
+      d.auth = true;
+    }
+    return d;
+  } catch (_) {
+    return { success: false, message: 'Cannot reach server — try again in a few seconds' };
+  }
+}
+
+async function load(silent) {
+  if (ROLE === 'agent') {
+    const d = await call('/api/agent/withdrawals');
+    if (!d.success) { if (!silent) toast(d.message || 'Load failed', true); return d; }
+    if (AG && d.pendingWithdrawals.length > prev.w) { beep(); toast('New withdrawal request received'); }
+    prev.w = d.pendingWithdrawals.length;
+    AG = d;
+    $('#upd').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (!modalOpen()) R();
+    return d;
+  }
+  const d = await call('/api/admin/master-dashboard?range=' + encodeURIComponent(adminRange || 'all'));
+  if (!d.success) { if (!silent) toast(d.message || 'Load failed', true); return d; }
+  if (D && (d.pendingDeposits.length > prev.d || d.pendingWithdrawals.length > prev.w)) { beep(); toast('New request received'); }
+  prev = { d: d.pendingDeposits.length, w: d.pendingWithdrawals.length };
+  D = d;
+  if (SQ) await search(SQ, true);
+  $('#upd').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (!modalOpen()) R();
+  return d;
+}
+
+async function loadFinance(silent) {
+  if (ROLE !== 'admin') return null;
+  const d = await call('/api/admin/finance-report');
+  if (d && d.success) {
+    FR = d;
+    if (!modalOpen() && page === 'Accounts & SMS') R();
+  } else if (!silent && d?.message) {
+    toast(d.message, true);
+  }
+  return d;
+}
+
+async function act(path, body) {
+  const d = await call(path, 'POST', body);
+  toast(d.message || (d.success ? 'Done' : 'Failed'), !d.success);
+  if (d.success) {
+    await load(true);
+    if (ROLE === 'admin' && (page === 'Accounts & SMS' || path.includes('payment-accounts') || path.includes('owner-') || path.includes('sms-agents') || path.includes('match-withdrawal'))) {
+      await loadFinance(true);
+    }
+  }
+  return d;
+}
+
+// ---------- Login / Logout ----------
+async function login() {
+  PIN = $('#lpin').value.trim();
+  const rawName = $('#lname').value.trim();
+  if (!PIN) { $('#lerr').textContent = 'Enter your PIN'; $('#lpin').focus(); return; }
+  $('#lbtn').disabled = true;
+  $('#lerr').textContent = 'Verifying…';
+  try {
+    const res = await fetch(API + '/api/auth/admin-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: PIN, mode: LOGIN_MODE, actor: rawName || (LOGIN_MODE === 'agent' ? 'Cashier' : 'Admin') })
+    });
+    const authData = await res.json().catch(() => ({ success: false, message: 'Server error' }));
+    if (!authData.success) {
+      try { sessionStorage.removeItem('hb'); } catch (_) {}
+      $('#lerr').textContent = authData.message || 'Invalid PIN';
+      PIN = ''; $('#lpin').value = ''; $('#lpin').focus();
+      return;
+    }
+    ROLE = authData.role;
+    ACTOR = authData.actor || (ROLE === 'agent' ? 'Agent: Cashier' : 'Admin');
+    page = ROLE === 'agent' ? 'AgentQueue' : 'Overview';
+
+    const d = await load(true);
+    if (d.success) {
+      try { sessionStorage.setItem('hb', JSON.stringify({ PIN, ACTOR: rawName, ROLE, MODE: LOGIN_MODE })); } catch (_) {}
+      $('#lerr').textContent = '';
+      $('#authShell').style.display = 'none';
+      $('#app').style.display = 'block';
+      $('#topTitle').textContent = ROLE === 'agent' ? 'Withdrawal Agent Desk' : 'Donkiy Bet Command 2027';
+      $('#roleBadge').textContent = ROLE === 'agent' ? 'Withdrawals Only' : 'Master Admin';
+      $('#roleBadge').className = 'b ' + (ROLE === 'agent' ? 'wa' : 'ok');
+      R();
+    } else {
+      $('#lerr').textContent = d.message || 'Could not load dashboard';
+      PIN = '';
+    }
+  } finally {
+    $('#lbtn').disabled = false;
+  }
+}
+
+function logout() {
+  PIN = ''; D = null; AG = null; ROLE = LOGIN_MODE;
+  try { sessionStorage.removeItem('hb'); } catch (_) {}
+  $('#app').style.display = 'none';
+  $('#authShell').style.display = 'flex';
+  $('#lpin').value = '';
+  $('#lerr').textContent = '';
+}
+
+$('#lbtn').onclick = login;
+$('#lpin').onkeydown = e => { if (e.key === 'Enter') login(); };
+$('#ltoggle').onclick = () => { const i = $('#lpin'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('#ltoggle').innerHTML = dkIco(show ? 'eyeOff' : 'eye', 15); i.focus(); };
+$('#lclear').onclick = () => { $('#lpin').value = ''; $('#lerr').textContent = ''; $('#lpin').focus(); };
+$('#lpad').onclick = e => {
+  const b = e.target.closest('[data-k]');
+  if (!b) return;
+  const k = b.dataset.k, inp = $('#lpin');
+  if (k === 'clear') inp.value = '';
+  else if (k === 'bksp') inp.value = inp.value.slice(0, -1);
+  else inp.value = inp.value + k;
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+setLoginMode(LOGIN_MODE);
+try {
+  const s = JSON.parse(sessionStorage.getItem('hb') || 'null');
+  if (s && s.PIN) {
+    if (s.MODE) setLoginMode(s.MODE);
+    $('#lpin').value = s.PIN;
+    $('#lname').value = s.ACTOR || '';
+    login();
+  }
+} catch (_) {}
+
+// ---------- Modal ----------
+const modalOpen = () => $('#md').style.display === 'flex';
+function closeM() { $('#md').style.display = 'none'; }
+$('#md').onclick = e => { if (e.target.id === 'md') closeM(); };
+function ask(title, fields, ok, label = 'Confirm') {
+  $('#mb').innerHTML = `<h2>${esc(title)}</h2>${fields.map(f => `<label class="k">${esc(f.label)}</label>` + (f.type === 'select'
+    ? `<select id="f_${f.k}">${f.options.map(o => `<option>${esc(o)}</option>`).join('')}</select>`
+    : f.long ? `<textarea id="f_${f.k}" rows="3" placeholder="${esc(f.ph || '')}">${esc(f.value || '')}</textarea>`
+    : `<input id="f_${f.k}" type="${f.type || 'text'}" value="${esc(f.value || '')}" placeholder="${esc(f.ph || '')}" inputmode="${f.type === 'number' ? 'decimal' : 'text'}">`)).join('')}
+    <div class="row" style="margin-top:10px"><button type="button" class="a g2" id="mok">${esc(label)}</button><button type="button" class="a m" onclick="closeM()">Cancel</button></div>`;
+  $('#md').style.display = 'flex';
+  $('#mok').onclick = () => { const v = {}; fields.forEach(f => v[f.k] = $('#f_' + f.k).value.trim()); closeM(); ok(v); };
+}
+const sure = (title, text, ok) => {
+  $('#mb').innerHTML = `<h2>${esc(title)}</h2><p class="k">${esc(text)}</p><div class="row" style="margin-top:12px"><button type="button" class="a g2" id="mok">Yes, continue</button><button type="button" class="a m" onclick="closeM()">Cancel</button></div>`;
+  $('#md').style.display = 'flex';
+  $('#mok').onclick = () => { closeM(); ok(); };
+};
+
+// ---------- Actions ----------
+const ACT = {
+  refresh: () => load(),
+  logout,
+  navGo: d => go(d.page),
+  setRange: d => { adminRange = d.r || 'all'; load(); },
+  focusUserBets: d => {
+    selectedBetUser = d.uid || 'ALL';
+    R();
+    setTimeout(() => document.getElementById('overviewBetsCard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 40);
+  },
+  clearBetUser: () => { selectedBetUser = 'ALL'; R(); },
+  copy: d => { try { navigator.clipboard.writeText(d.v); toast('Copied ' + d.v); } catch (_) { toast(d.v); } },
+  depOk: d => ask('Approve deposit ' + d.id, [{ k: 'ref', label: 'Telebirr / CBE reference (reused ref is blocked)', value: d.ref }], v => act('/api/admin/approve-deposit', { txnId: d.id, bankRef: v.ref }), 'Approve & credit'),
+  depNo: d => ask('Reject deposit ' + d.id, [{ k: 'reason', label: 'Reason (sent to the player)', value: 'Payment not received' }], v => act('/api/admin/reject-deposit', { txnId: d.id, reason: v.reason }), 'Reject'),
+  depRereview: d => sure('Move deposit ' + d.id + ' to Pending?', `This moves ${d.amt || ''} (${d.st || 'REJECTED'}) back to Pending Deposits for manual admin review. No balance is credited automatically.`, () => act('/api/admin/re-review-deposit', { txnId: d.id })),
+  wdOk: d => {
+    if (d.hasdep !== '1') {
+      return toast('Flagged: User has no completed first deposit — cannot approve withdrawal.', true);
+    }
+    const ep = ROLE === 'agent' ? '/api/agent/approve-withdrawal' : '/api/admin/approve-withdrawal';
+    ask('Mark ' + d.id + ' as PAID?', [
+      { k: 'customerName', label: 'Recipient Customer Name (full or first name, 1–2 typo tolerance)', value: d.pname || '', ph: 'e.g. Abdrohman Mohamed' },
+      { k: 'payoutRef', label: `Payout Ref for ${d.amt} -> ${d.acc} (${d.m}) — optional, leave blank to auto-match SMS`, ph: 'e.g. DKO3L700HN or FT... (optional)' }
+    ], v => act(ep, { txnId: d.id, payoutRef: v.payoutRef || '', customerName: v.customerName || '' }), 'Confirm Paid');
+  },
+  checkWdSms: async (d) => {
+    const checkEp = ROLE === 'agent' ? '/api/agent/check-withdrawal-sms' : '/api/admin/check-withdrawal-sms';
+    const approveEp = ROLE === 'agent' ? '/api/agent/approve-withdrawal' : '/api/admin/approve-withdrawal';
+    const hasDep = d.hasdep === '1';
+    const r = await call(checkEp, 'POST', { txnId: d.id, customerName: d.pname || '', payoutRef: d.ref || '', smsRef: d.ref || '' });
+    const g = r?.preview || r?.gateway;
+    if (!r?.success || !g) return toast(r?.message || 'SMS check failed', true);
+    const st = g.status || 'Not_Found';
+    const found = st === 'Found';
+    const stBadge = found ? badge('Found · Ready to Lock', 'ok') : badge(st, st === 'AlreadyUsed' ? 'wa' : 'no');
+    const flagWarn = !hasDep
+      ? `<div style="background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.4);color:var(--rd);border-radius:10px;padding:8px 10px;margin:8px 0;font-size:12px;font-weight:700">🚩 Flagged: User has no completed first deposit — cannot approve withdrawal.</div>`
+      : '';
+    const detailHtml = found
+      ? `<div class="li"><span>Bank / Ref</span><span><b>${esc(g.bank || d.m)}</b> · <code>${esc(g.ref || '—')}</code></span></div>
+         <div class="li"><span>Amount</span><b>${etb(g.amount || 0)}</b></div>
+         <div class="li"><span>SMS Party / Acc</span><span>${esc(g.party || '—')}${g.recipientAccount ? ` · <code>${esc(g.recipientAccount)}</code>` : ''}</span></div>
+         <div class="li"><span>Agent / Match Mode</span><span>${esc(g.agent || g.agentName || 'Owner')} · <span class="k">${esc(g.matchMode || 'auto')}</span></span></div>`
+      : `<p class="k" style="margin:6px 0">No matching <b>Sent_Locked</b> SMS found yet${g.message ? ` (${esc(g.message)})` : ''}. Try adjusting the customer name or entering the bank Ref to re-check (read-only).</p>`;
+    $('#mb').innerHTML = `<h2>Withdrawal SMS Preview · ${esc(d.id)}</h2>
+      ${flagWarn}
+      <div class="li"><span>Gateway Status</span>${stBadge}</div>
+      ${detailHtml}
+      <label class="k" style="margin-top:8px;display:block">Customer Name (re-check)</label>
+      <input id="chk_name" value="${esc(d.pname || '')}" placeholder="Full or first name">
+      <label class="k">Ref / FT / TB Code (optional re-check)</label>
+      <input id="chk_ref" value="${esc(d.ref || g.ref || '')}" placeholder="e.g. DKO3L700HN or FT...">
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="a m" id="chkRe">Re-check</button>
+        ${found && hasDep ? `<button type="button" class="a g2" id="chkLock">Lock &amp; Confirm Paid</button>` : ''}
+        <button type="button" class="a m" onclick="closeM()">Close</button>
+      </div>`;
+    $('#md').style.display = 'flex';
+    $('#chkRe').onclick = () => ACT.checkWdSms({ ...d, pname: $('#chk_name').value.trim(), ref: $('#chk_ref').value.trim() });
+    if (found && hasDep && $('#chkLock')) {
+      $('#chkLock').onclick = () => {
+        const cn = $('#chk_name').value.trim(), rf = $('#chk_ref').value.trim() || g.ref || '';
+        closeM();
+        act(approveEp, { txnId: d.id, payoutRef: rf, customerName: cn });
+      };
+    }
+  },
+  wdNo: d => {
+    const ep = ROLE === 'agent' ? '/api/agent/reject-withdrawal' : '/api/admin/reject-withdrawal';
+    ask('Reject & refund ' + d.id, [{ k: 'reason', label: 'Reason (refunds balance immediately)', value: 'Rejected by cashier' }], v => act(ep, { txnId: d.id, reason: v.reason }), 'Reject & refund');
+  },
+  stat: d => sure(`Set ${d.name} to ${d.st}?`, d.st === 'active' ? 'Player can bet and withdraw.' : 'Player will be blocked from betting and cashouts.', () => act('/api/admin/user-status', { userId: d.id, status: d.st })),
+  topup: d => ask('Top-up ' + d.name, [{ k: 'amount', label: 'Amount (ETB)', type: 'number' }, { k: 'ref', label: 'Bank reference (optional)' }], v => act('/api/admin/topup', { userId: d.id, amount: v.amount, txnId: v.ref }), 'Credit'),
+  quickTopup: () => ask('Manual Player Top-up', [{ k: 'userId', label: 'Telegram User ID' }, { k: 'amount', label: 'Amount (ETB)', type: 'number' }, { k: 'ref', label: 'Bank reference (optional)' }], v => act('/api/admin/topup', { userId: v.userId, amount: v.amount, txnId: v.ref }), 'Credit Player'),
+  adj: d => ask('Adjust balance: ' + d.name, [{ k: 'action', label: 'Action', type: 'select', options: ['ADD', 'DEDUCT'] }, { k: 'amount', label: 'Amount (ETB)', type: 'number' }, { k: 'reason', label: 'Reason (required)' }],
+    v => v.reason ? act('/api/admin/adjust-balance', { userId: d.id, amount: v.amount, action: v.action, reason: v.reason }) : toast('Reason is required', true), 'Apply'),
+  promoNew: () => ask('New promo code', [{ k: 'code', label: 'Code' }, { k: 'amt', label: 'Bonus Credit (ETB, 50x wager)', type: 'number' }, { k: 'max', label: 'Max uses', type: 'number', value: '100' }], v => act('/api/admin/create-promo', { code: v.code, bonusAmount: v.amt, maxUses: v.max }), 'Create'),
+  promoToggle: d => act('/api/admin/toggle-promo', { code: d.code }),
+  cashback: () => ask('Distribute cashback', [{ k: 'pct', label: 'Percent of NEW net loss (1-50)', type: 'number', value: String(D?.settings?.cashbackPercent || 10) }, { k: 'min', label: 'Minimum new net loss (ETB)', type: 'number', value: String(D?.settings?.cashbackMinLoss || 100) }],
+    v => sure('Pay ' + v.pct + '% cashback?', `Credits Bonus Balance to eligible players (${D?.settings?.wagerReqMult || 50}x wagering applies).`, () => act('/api/admin/distribute-cashback', { percentage: v.pct, minLoss: v.min })), 'Next'),
+  reward: () => ask('Batch reward players', [{ k: 'ids', label: 'Player IDs (comma separated)', long: 1 }, { k: 'amt', label: 'Bonus Credit each (ETB, max 1000)', type: 'number' }],
+    v => act('/api/admin/reward-users', { userIds: v.ids.split(/[\s,]+/).filter(Boolean), rewardAmount: v.amt }), 'Send'),
+  sportNew: () => ask('Add Live Match', [
+    { k: 'sport', label: 'Sport', type: 'select', options: ['Soccer', 'Basketball', 'Boxing'] },
+    { k: 'league', label: 'League / Tournament', value: 'Ethiopia Premier League' },
+    { k: 'home', label: 'Home Team / Fighter' },
+    { k: 'away', label: 'Away Team / Fighter' }
+  ], async v => { await act('/api/admin/sports/create', v); const s = await call('/api/admin/sports'); if (s.success) { SM = s.matches; R(); } }, 'Add Match'),
+  sportEdit: d => ask('Update Live Score: ' + d.title, [
+    { k: 'homeScore', label: 'Home Score', type: 'number', value: d.hs },
+    { k: 'awayScore', label: 'Away Score', type: 'number', value: d.as },
+    { k: 'progress', label: 'Match Progress (0.05 to 0.99)', type: 'number', value: d.prog }
+  ], async v => { await act('/api/admin/sports/update', { matchId: d.id, ...v }); const s = await call('/api/admin/sports'); if (s.success) { SM = s.matches; R(); } }, 'Update'),
+  sportSettle: d => ask('Settle FT & Pay Winners: ' + d.title, [
+    { k: 'homeScore', label: 'Final Home Score', type: 'number', value: d.hs },
+    { k: 'awayScore', label: 'Final Away Score', type: 'number', value: d.as }
+  ], async v => { await act('/api/admin/sports/settle', { matchId: d.id, ...v }); const s = await call('/api/admin/sports'); if (s.success) { SM = s.matches; R(); } }, 'Settle FT'),
+  saveSet: () => {
+    const rtp = parseFloat($('#s_rtp').value), krtp = parseFloat($('#s_krtp').value), brtp = parseFloat($('#s_brtp').value), com = parseFloat($('#s_com').value);
+    const wb = parseFloat($('#s_wb').value), rb = parseFloat($('#s_rb').value), cb = parseFloat($('#s_cb').value);
+    const fdp = parseFloat($('#s_fdp').value), fdm = parseFloat($('#s_fdm').value), wrx = parseFloat($('#s_wrx').value);
+    if (!(rtp >= 50 && rtp <= 99) || !(krtp >= 50 && krtp <= 99) || !(brtp >= 50 && brtp <= 99) || !(com >= 0 && com <= 20)) return toast('RTP 50-99, Keno/Buffalo RTP 50-99, Commission 0-20', true);
+    if (!(wb >= 0 && wb <= 500) || !(rb >= 0 && rb <= 1000) || !(cb >= 1 && cb <= 50)) return toast('Welcome 0-500, Referral 0-1000, Cashback 1-50%', true);
+    if (!(fdp >= 0 && fdp <= 200) || !(fdm >= 50 && fdm <= 50000) || !(wrx >= 1 && wrx <= 100)) return toast('1st Dep Bonus 0-200%, Min 50+, Wager 1-100x', true);
+    sure('Save settings?', `RTP ${rtp}%, Keno ${krtp}%, Buffalo ${brtp}%, 1st Dep Bonus ${fdp}% on ${fdm}+ ETB (${wrx}x wager).`,
+      () => act('/api/admin/update-settings', { targetRtp: rtp / 100, kenoRtp: krtp / 100, buffaloRtp: brtp / 100, agentCommission: com / 100, welcomeBonus: wb, referralBonus: rb, cashbackPercent: cb, firstDepBonusPct: fdp, firstDepBonusMin: fdm, wagerReqMult: wrx }));
+  },
+  setAgentPin: () => ask('Set Withdrawal Agent PIN', [
+    { k: 'pin', label: 'New Withdrawal Agent PIN (4+ chars, must differ from Master PIN)', type: 'password' },
+    { k: 'confirm', label: 'Confirm Agent PIN', type: 'password' }
+  ], v => {
+    if (!v.pin || v.pin.length < 4) return toast('Agent PIN must be 4+ chars', true);
+    if (v.pin !== v.confirm) return toast('PINs do not match', true);
+    act('/api/admin/set-agent-pin', { pin: v.pin });
+  }, 'Save Agent PIN'),
+  runAudit12h: () => sure('Run 12-Hour Audit & Prune?', 'Summarizes settled bets >12h into archived reports and prunes expired rows.', () => act('/api/admin/run-12h-audit', {})),
+  testVerify: () => act('/api/admin/test-verify', {}),
+  testSmsParse: () => ask('Dry-Run SMS Parser (Not Saved)', [
+    { k: 'sender', label: 'Sender (optional, e.g. 127 or CBE)', value: '' },
+    { k: 'message', label: 'Paste Telebirr or CBE SMS', long: 1, ph: 'Paste SMS text here to test extraction...' }
+  ], async v => {
+    const r = await call('/api/admin/sms-parse-test', 'POST', v);
+    if (!r.success) return toast(r.message || 'Parse test failed', true);
+    toast(`${r.bank} | ${r.txType} | ${r.amount} ETB | Ref: ${r.ref || r.v2Code || 'N/A'} | Party: ${r.party}`);
+  }, 'Test Parse'),
+  syncSportsFeed: () => act('/api/admin/sports/sync', {}),
+  resetLaunchDb: () => ask('Restore Database for Launch (200k Vault)', [
+    { k: 'vaultBalance', label: 'Starting Casino Vault (ETB)', type: 'number', value: '200000' },
+    { k: 'confirm', label: 'Type RESET 200K to wipe all test users, bets & logs', ph: 'RESET 200K' }
+  ], v => {
+    if (String(v.confirm || '').trim().toUpperCase() !== 'RESET 200K') return toast('Type RESET 200K exactly to confirm', true);
+    act('/api/admin/reset-launch-db', { confirm: v.confirm, vaultBalance: Number(v.vaultBalance || 200000) });
+  }, 'Reset & Restore 200k Vault'),
+  exportUsers: () => {
+    const list = U || D?.users || [];
+    downloadCsv('donkiybet-players.csv', ['ID', 'Name', 'Username', 'Balance', 'BonusBalance', 'WagerLeft', 'Deposited', 'Wagered', 'Won', 'Status'],
+      list.map(u => [u.id, u.name, u.telegram_username, u.bal, u.bonus_balance, u.wager_requirement_left, u.total_deposited, u.total_wagered, u.total_won, u.st]));
+    toast('Players CSV exported');
+  },
+  exportDeposits: () => {
+    const list = D?.dep || [];
+    downloadCsv('donkiybet-deposits.csv', ['TxnID', 'User', 'Method', 'Amount', 'Status', 'CreatedAt'],
+      list.map(t => [t.id, t.u, t.m, t.amt, t.st, t.at]));
+    toast('Deposits CSV exported');
+  },
+  exportWithdrawals: () => {
+    const list = ROLE === 'agent' ? (AG?.recentWithdrawals || []) : (D?.wd || []);
+    downloadCsv('donkiybet-withdrawals.csv', ['TxnID', 'User', 'Method', 'Amount', 'Account', 'Status', 'CreatedAt'],
+      list.map(t => [t.id, t.u, t.m, t.amt, t.acc || '', t.st, t.at]));
+    toast('Withdrawals CSV exported');
+  },
+  exportAudit: () => {
+    downloadCsv('donkiybet-audit.csv', ['Time', 'Actor', 'Action', 'Detail', 'IP'],
+      AL.map(a => [a.created_at, a.actor, a.action, a.detail, a.ip]));
+    toast('Audit log CSV exported');
+  },
+  accNew: () => {
+    const smsOpts = ['None', ...((FR?.smsAgents || []).map(a => `${a.id}:${a.name}`))];
+    ask('Add Deposit Account (Telebirr / CBE)', [
+      { k: 'method', label: 'Provider', type: 'select', options: ['Telebirr', 'CBE'] },
+      { k: 'accountName', label: 'Account Holder Name', ph: 'e.g. Aymen / Agent 1' },
+      { k: 'accountNumber', label: 'Phone or Bank Account Number', ph: 'e.g. 09... or 1000...' },
+      { k: 'ownerLabel', label: 'Owner / Agent Label', value: 'Agent1', ph: 'Owner or Agent1' },
+      { k: 'smsAgentId', label: 'Link SMS Forwarder Agent (optional)', type: 'select', options: smsOpts },
+      { k: 'isPrimary', label: 'Make Active Primary for Players?', type: 'select', options: ['YES', 'NO'] },
+      { k: 'notes', label: 'Notes (optional)', ph: 'e.g. Secondary agent phone' }
+    ], v => {
+      const agId = v.smsAgentId && v.smsAgentId !== 'None' ? parseInt(v.smsAgentId.split(':')[0], 10) : null;
+      act('/api/admin/payment-accounts', {
+        method: v.method, accountName: v.accountName, accountNumber: v.accountNumber,
+        ownerLabel: v.ownerLabel || 'Owner', smsAgentId: agId,
+        isPrimary: v.isPrimary === 'YES', isActive: true, notes: v.notes
+      });
+    }, 'Save Account');
+  },
+  accEdit: d => {
+    const acc = (FR?.accounts || []).find(a => String(a.id) === String(d.id));
+    if (!acc) return;
+    const smsOpts = ['None', ...((FR?.smsAgents || []).map(a => `${a.id}:${a.name}`))];
+    ask('Edit Deposit Account', [
+      { k: 'method', label: 'Provider', type: 'select', options: acc.method === 'CBE' ? ['CBE', 'Telebirr'] : ['Telebirr', 'CBE'] },
+      { k: 'accountName', label: 'Account Holder Name', value: acc.account_name },
+      { k: 'accountNumber', label: 'Account / Phone Number', value: acc.account_number },
+      { k: 'ownerLabel', label: 'Owner / Agent Label', value: acc.owner_label || 'Owner' },
+      { k: 'smsAgentId', label: 'Link SMS Forwarder Agent', type: 'select', options: smsOpts },
+      { k: 'isPrimary', label: 'Active Primary for Players?', type: 'select', options: acc.is_primary ? ['YES', 'NO'] : ['NO', 'YES'] },
+      { k: 'notes', label: 'Notes', value: acc.notes || '' }
+    ], v => {
+      const agId = v.smsAgentId && v.smsAgentId !== 'None' ? parseInt(v.smsAgentId.split(':')[0], 10) : null;
+      act('/api/admin/payment-accounts', {
+        id: acc.id, method: v.method, accountName: v.accountName, accountNumber: v.accountNumber,
+        ownerLabel: v.ownerLabel || 'Owner', smsAgentId: agId,
+        isPrimary: v.isPrimary === 'YES', isActive: acc.is_active, notes: v.notes
+      });
+    }, 'Update Account');
+  },
+  accPrimary: d => act('/api/admin/payment-accounts/toggle', { id: Number(d.id), setPrimary: true }),
+  accToggle: d => act('/api/admin/payment-accounts/toggle', { id: Number(d.id), setPrimary: false }),
+  accDelete: d => sure('Delete account ' + d.name + '?', 'Removes this account from deposit options.', () => act('/api/admin/payment-accounts/delete', { id: Number(d.id) })),
+  ownerBalModal: () => ask('Owner Wallet Balance', [
+    { k: 'action', label: 'Action', type: 'select', options: ['SET', 'ADD', 'DEDUCT'] },
+    { k: 'amount', label: 'Amount (ETB)', type: 'number', value: String(FR?.ownerWalletBalance ?? 0) },
+    { k: 'notes', label: 'Notes', value: 'Owner wallet balance update' }
+  ], v => act('/api/admin/owner-balance', { action: v.action, amount: Number(v.amount), notes: v.notes }), 'Update Balance'),
+  ownerSendSmsModal: () => {
+    const accOpts = ['Auto-Match from SMS', ...((FR?.accounts || []).map(a => `${a.id}:${a.owner_label} (${a.method} ${a.account_number})`))];
+    ask('Record Owner <-> Agent Transfer via SMS', [
+      { k: 'entryType', label: 'Direction', type: 'select', options: ['OWNER_TO_AGENT (Deduct Owner & Credit Agent)', 'AGENT_TO_OWNER (Returned to Owner & Add Balance)'] },
+      { k: 'accountId', label: 'Target Agent Account', type: 'select', options: accOpts },
+      { k: 'agentName', label: 'Agent Name override (optional)', ph: 'Auto from account or SMS if blank' },
+      { k: 'rawSms', label: 'Paste Telebirr or CBE Sent SMS', long: 1, ph: 'Paste full "You have transferred ETB ... ref ... balance ..." SMS here' }
+    ], v => {
+      const entryType = String(v.entryType || '').startsWith('AGENT_TO_OWNER') ? 'AGENT_TO_OWNER' : 'OWNER_TO_AGENT';
+      const accId = v.accountId && !v.accountId.startsWith('Auto-Match') ? parseInt(v.accountId.split(':')[0], 10) : null;
+      act('/api/admin/owner-send-sms', { entryType, accountId: accId, agentName: v.agentName, rawSms: v.rawSms });
+    }, 'Process SMS');
+  },
+  smsAgentNew: () => ask('Add Agent Phone for AK Finance Webhook', [
+    { k: 'name', label: 'Agent Name', ph: 'e.g. Agent1' },
+    { k: 'matchText', label: 'SMS Match Text (optional)', ph: 'e.g. 0911223344 or Agent1' }
+  ], v => act('/api/admin/sms-agents', { name: v.name, matchText: v.matchText }), 'Create Webhook Token'),
+  smsAgentToggle: d => act('/api/admin/sms-agents/toggle', { id: Number(d.id) }),
+  matchWdSms: d => ask('Verify Withdrawal via Outgoing SMS: ' + d.id, [
+    { k: 'customerName', label: 'Recipient Customer Name (full or first name, optional)', value: d.pname || '', ph: 'e.g. Abdrohman Mohamed' },
+    { k: 'smsRef', label: `SMS Ref (optional — leave blank to auto-match ${d.amt} to ${d.acc})`, ph: 'e.g. DKO3L700HN or FT... (optional)' }
+  ], v => act('/api/admin/match-withdrawal-sms', { txnId: d.id, smsRef: v.smsRef || '', customerName: v.customerName || '' }), 'Match & Lock SMS')
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset);
+});
+
+let st;
+async function search(q, keep) {
+  SQ = q; clearTimeout(st);
+  if (!q) { U = null; if (!keep && $('#ptab')) $('#ptab').innerHTML = playersTable(D.users); return; }
+  const d = await call('/api/admin/users?q=' + encodeURIComponent(q));
+  if (d.success) { U = d.users; if ($('#ptab')) $('#ptab').innerHTML = playersTable(U); }
+}
+window.onSearch = v => { clearTimeout(st); st = setTimeout(() => search(v.trim()), 350); };
+
+// ---------- Filters & Render Helpers ----------
+function filterPlayers(list, qText = '') {
+  const q = String(qText || '').toLowerCase().trim();
+  return (list || []).filter(u => {
+    if (userStatusFilter === 'BONUS' && !(Number(u.bonus_balance || 0) > 0 || Number(u.wager_requirement_left || 0) > 0)) return false;
+    if (userStatusFilter !== 'ALL' && userStatusFilter !== 'BONUS' && u.st !== userStatusFilter) return false;
+    if (q && ![u.id, u.name, u.telegram_username, u.st].some(v => String(v || '').toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+const playersTable = (rawList, qText = '', opts = {}) => {
+  const list = filterPlayers(rawList, qText);
+  if (!list.length) return empty('No matching players found');
+  const rangeMode = Boolean(opts.rangeMode);
+  const cols = rangeMode
+    ? ['ID', 'Player', 'Total Bal', 'Bonus (50x)', 'Bets', 'Wagered', 'Won', 'Net', 'Dep / Wd', 'Status', 'Actions']
+    : ['ID', 'Player', 'Total Bal', 'Bonus (50x)', 'Wager Left', '1st Dep', 'Status', 'Wagered', 'Won', 'Actions'];
+  const html = tbl(cols, list.map(u => {
+    const uDisp = esc(u.name) + (u.telegram_username ? ` <span class="k">@${esc(u.telegram_username)}</span>` : '');
+    const acts =
+      btn('Bets', 'focusUserBets', { uid: u.id }, selectedBetUser === String(u.id) ? 'g2' : 'm') +
+      btn('Top-up', 'topup', { id: u.id, name: u.name }, 'g2') +
+      btn('Adjust', 'adj', { id: u.id, name: u.name }, 'm') +
+      (!rangeMode ? (u.st === 'active'
+        ? btn('Suspend', 'stat', { id: u.id, name: u.name, st: 'suspended' }, 'am') + btn('Ban', 'stat', { id: u.id, name: u.name, st: 'banned' }, 'r')
+        : btn('Activate', 'stat', { id: u.id, name: u.name, st: 'active' }, 'g2')) : '');
+    if (rangeMode) {
+      const rNet = Number(u.rangeNet ?? (Number(u.rangeWon || 0) - Number(u.rangeWagered || 0)));
+      return [
+        `<span class="mono">${esc(u.id)}</span>`,
+        uDisp,
+        `<b>${etb(u.bal)}</b>`,
+        `<span style="color:var(--am)">${etb(u.bonus_balance || 0)}</span>`,
+        `<b>${Number(u.rangeBets ?? u.bets ?? 0)}</b>`,
+        etb(u.rangeWagered ?? u.total_wagered),
+        `<span style="color:var(--ac)">${etb(u.rangeWon ?? u.total_won)}</span>`,
+        `<b style="color:${rNet >= 0 ? 'var(--ac)' : 'var(--rd)'}">${rNet >= 0 ? '+' : ''}${etb(rNet)}</b>`,
+        `<span class="k">${etb(u.rangeDep ?? u.total_deposited)} / ${etb(u.rangeWd ?? 0)}</span>`,
+        badge(u.st),
+        acts
+      ];
+    }
+    return [
+      `<span class="mono">${esc(u.id)}</span>`,
+      uDisp,
+      `<b>${etb(u.bal)}</b>`,
+      `<span style="color:var(--am)">${etb(u.bonus_balance || 0)}</span>`,
+      `<span class="k">${etb(u.wager_requirement_left || 0)}</span>`,
+      badge(u.first_deposit_completed === 'YES' ? 'YES' : 'NO'),
+      badge(u.st),
+      etb(u.total_wagered),
+      etb(u.total_won),
+      acts
+    ];
+  }));
+  return opts.scroll ? `<div class="scroll-box">${html}</div>` : html;
+};
+
+const ADMIN_TIMEFRAMES = [
+  ['1h', '1h'], ['12h', '12h'], ['24h', '24h'], ['1d', '1d'],
+  ['7d', '7d'], ['1m', '1m'], ['3m', '3m'], ['6m', '6m'], ['1y', '1y'], ['all', 'All']
+];
+
+function renderBetsListBlock(opts = {}) {
+  const allBets = D?.bets || [];
+  const games = ['ALL', ...new Set(allBets.map(b => b.m).filter(Boolean))];
+  const q = betListQ.toLowerCase().trim();
+  const filtered = allBets.filter(b => {
+    if (selectedBetUser !== 'ALL' && String(b.uid || '') !== String(selectedBetUser)) return false;
+    if (betGameFilter !== 'ALL' && b.m !== betGameFilter) return false;
+    if (q && ![b.id, b.uid, b.u, b.playerName, b.m, b.st].some(v => String(v || '').toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const selUserObj = selectedBetUser !== 'ALL' ? (D?.users || []).find(u => String(u.id) === String(selectedBetUser)) : null;
+  const userOpts = (D?.users || []).slice(0, 150);
+  const tableHtml = filtered.length ? tbl(['ID', 'Player', 'Game', 'Mult', 'Stake', 'Payout', 'Net', 'Result', 'Age'], filtered.map(b => {
+    const netVal = Number(b.net != null ? b.net : (Number(b.win || 0) - Number(b.s || 0)));
+    const pLabel = esc(b.playerName || b.u) + (b.u && b.playerName && b.u !== b.playerName ? ` <span class="k">@${esc(b.u)}</span>` : '');
+    return [
+      `<span class="mono">${esc(b.id)}</span>`,
+      pLabel,
+      badge(b.m, b.source === 'sports' ? 'in' : 'pu'),
+      esc(b.p || (Number(b.mult || 0) + 'x')),
+      etb(b.s),
+      `<b style="color:${Number(b.win || 0) > 0 ? 'var(--ac)' : 'var(--mu)'}">${etb(b.win || 0)}</b>`,
+      `<b style="color:${netVal >= 0 ? 'var(--ac)' : 'var(--rd)'}">${netVal >= 0 ? '+' : ''}${etb(netVal)}</b>`,
+      badge(b.st),
+      b.at ? ago(b.at) : '—'
+    ];
+  })) : empty('No bets match the selected user / game / timeframe filter');
+
+  return `<div class="toolbar">
+      <div>
+        <h2 style="margin:0">Users' Bets List (${filtered.length})</h2>
+        ${selUserObj ? `<span class="k">Filtered to <b>${esc(selUserObj.name)}</b> (${esc(selUserObj.id)}) ${btn('Clear User', 'clearBetUser', {}, 'm')}</span>` : `<span class="k">Live casino &amp; sports bets for selected timeframe</span>`}
+      </div>
+      <div class="row">
+        <input placeholder="Filter bet ID, player, game…" value="${esc(betListQ)}" oninput="betListQ=this.value;R()">
+        <select onchange="selectedBetUser=this.value;R()">
+          <option value="ALL" ${selectedBetUser==='ALL'?'selected':''}>All Users</option>
+          ${userOpts.map(u => `<option value="${esc(u.id)}" ${String(selectedBetUser)===String(u.id)?'selected':''}>${esc(u.name)} (${esc(u.id)})</option>`).join('')}
+        </select>
+        <select onchange="betGameFilter=this.value;R()">${games.map(g => `<option value="${esc(g)}" ${betGameFilter===g?'selected':''}>${esc(g === 'ALL' ? 'All Games' : g)}</option>`).join('')}</select>
+      </div>
+    </div>
+    ${opts.scroll ? `<div class="scroll-box">${tableHtml}</div>` : tableHtml}`;
+}
+
+function renderRtpSvgChart(gs, defaultTarget) {
+  if (!gs || !gs.length) return empty('No settled game volume yet');
+  const maxW = Math.max(1, ...gs.map(g => Number(g.wagered || 0)));
+  return gs.map(g => {
+    const tRtp = g.targetRtp || defaultTarget;
+    const dev = Math.abs(g.rtp - tRtp);
+    const barColor = dev > 8 && g.wagered > 5000 ? 'var(--am)' : 'var(--ac)';
+    const volPct = Math.max(4, Math.min(100, (g.wagered / maxW) * 100));
+    return `<div style="margin-bottom:10px">
+      <div class="li" style="border:0;padding:0">
+        <span><b>${esc(g.game)}</b> <span class="k">${g.bets} bets · ${etb(g.wagered)} vol</span></span>
+        <span><b>${g.rtp}%</b> <span class="k">/ ${tRtp}% target</span></span>
+      </div>
+      <div class="bar"><i style="width:${Math.min(100, g.rtp)}%;background:${barColor}"></i></div>
+      <div style="height:4px;background:var(--bg2);border-radius:999px;margin-top:-7px;overflow:hidden"><span style="display:block;height:4px;width:${volPct}%;background:var(--bl);opacity:.55"></span></div>
+    </div>`;
+  }).join('');
+}
+
+function renderCashflowSvg(ggr, ngr, pwAmt) {
+  const vals = [Math.max(0, ggr), Math.max(0, ngr), Math.max(0, pwAmt)];
+  const mx = Math.max(100, ...vals);
+  const labels = ['GGR Today', 'NGR Month', 'Pending WD'];
+  const cols = ['#14c38e', '#f5a623', '#38bdf8'];
+  const bars = vals.map((v, i) => {
+    const h = Math.max(8, Math.round((v / mx) * 86));
+    const x = 18 + i * 74;
+    const y = 98 - h;
+    return `<rect x="${x}" y="${y}" width="44" height="${h}" rx="7" fill="${cols[i]}" opacity="0.9"></rect>
+      <text x="${x + 22}" y="114" fill="currentColor" font-size="10" text-anchor="middle" opacity="0.72">${labels[i]}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 240 122" style="width:100%;max-height:150px;display:block;color:var(--tx)">${bars}</svg>`;
+}
+
+function formatFirstDepositCell(t) {
+  if (!t?.hasFirstDeposit) {
+    return badge('🚩 NO FIRST DEPOSIT', 'no') + `<div class="k" style="color:var(--rd);font-size:11px">Blocked until 1st deposit</div>`;
+  }
+  const amtTxt = t.firstDepositAmount != null ? etb(t.firstDepositAmount) : 'Completed';
+  const meta = [t.firstDepositMethod, t.firstDepositAt ? fmtTime(t.firstDepositAt) : '', t.firstDepositRef || t.firstDepositTxnId].filter(Boolean).join(' · ');
+  return badge('✓ ' + amtTxt, 'ok') + (meta ? `<div class="k" style="font-size:11px;margin-top:2px">${esc(meta)}</div>` : '');
+}
+
+function renderPendingWithdrawalsBlock(list) {
+  const q = wdFilterQ.toLowerCase();
+  const filtered = (list || []).filter(t => {
+    if (wdFilterMethod !== 'ALL' && t.method !== wdFilterMethod) return false;
+    if (q && ![t.txn_id, t.playerName, t.username, t.user_id, t.sender_account, t.firstDepositRef].some(v => String(v || '').toLowerCase().includes(q))) return false;
+    return true;
+  });
+  return `<div class="toolbar">
+      <h2 style="margin:0">Pending Withdrawals (${filtered.length})</h2>
+      <div class="row">
+        <input placeholder="Search ID, player, phone…" value="${esc(wdFilterQ)}" oninput="wdFilterQ=this.value;R()">
+        <select onchange="wdFilterMethod=this.value;R()">
+          <option value="ALL" ${wdFilterMethod==='ALL'?'selected':''}>All Methods</option>
+          <option value="Telebirr" ${wdFilterMethod==='Telebirr'?'selected':''}>Telebirr</option>
+          <option value="CBE" ${wdFilterMethod==='CBE'?'selected':''}>CBE</option>
+        </select>
+        ${btn('Export CSV', 'exportWithdrawals', {}, 'm')}
+      </div>
+    </div>
+    <p class="k" style="margin-top:0">First deposit status is checked for every request. Requests with <b>NO FIRST DEPOSIT</b> are flagged and blocked from approval. Rejecting refunds balance atomically.</p>
+    ${filtered.length ? tbl(['ID', 'First Name / Player', 'First Deposit', 'Method', 'Amount', 'Send To', 'Review', 'Age', 'Action'], filtered.map(t => {
+      const rv = (t.remarks || '').split('REVIEW:')[1];
+      const pname = t.recipient_name || t.recipientName || t.playerName || t.username || t.user_id || '';
+      const pDisp = pname + (t.username && pname !== t.username ? ` (@${t.username})` : '');
+      const hasDep = Boolean(t.hasFirstDeposit);
+      const revHtml = (!hasDep ? badge('🚩 FLAGGED · NO 1ST DEP', 'no') + ' ' : '') + (rv ? badge('⚠ ' + rv.trim(), 'wa') : (hasDep ? badge('normal', 'ok') : ''));
+      const paidBtn = hasDep
+        ? btn('Paid', 'wdOk', { id: t.txn_id, amt: etb(t.amount), acc: t.sender_account, m: t.method, pname, hasdep: '1' }, 'g2')
+        : btnDis('Paid (Blocked)', 'Flagged: User has no completed first deposit — cannot approve');
+      return [
+        `<span class="mono">${esc(t.txn_id)}</span>`,
+        `<b>${esc(pDisp)}</b>`,
+        formatFirstDepositCell(t),
+        badge(t.method, t.method === 'CBE' ? 'in' : 'pu'),
+        '<b>' + etb(t.amount) + '</b>',
+        `<code>${esc(t.sender_account)}</code> ` + btn('Copy', 'copy', { v: t.sender_account }, 'm'),
+        revHtml,
+        ago(t.created_at),
+        btn('Check SMS', 'checkWdSms', { id: t.txn_id, amt: etb(t.amount), acc: t.sender_account, m: t.method, pname, hasdep: hasDep ? '1' : '0' }, 'm') +
+        paidBtn +
+        btn('Reject', 'wdNo', { id: t.txn_id }, 'r')
+      ];
+    })) : empty('No pending withdrawals 🎉')}`;
+}
+
+// ---------- Master Admin & Agent Views ----------
+const V = {
+  AgentQueue() {
+    const s = AG?.stats || { pendingCount: 0, pendingAmount: 0, approvedTodayCount: 0, approvedTodayAmount: 0, rejectedCount: 0 };
+    return `<div class="g">
+      <div class="c kpi"><div class="k">Pending Requests</div><div class="v" style="color:var(--am)">${s.pendingCount}</div><div class="sub">${etb(s.pendingAmount)}</div></div>
+      <div class="c kpi"><div class="k">Paid Today</div><div class="v" style="color:var(--ac)">${s.approvedTodayCount}</div><div class="sub">${etb(s.approvedTodayAmount)}</div></div>
+      <div class="c kpi"><div class="k">Rejected Total</div><div class="v" style="color:var(--rd)">${s.rejectedCount}</div><div class="sub">Auto-refunded</div></div>
+      <div class="c kpi"><div class="k">Role Scope</div><div class="v" style="font-size:15px;color:var(--cy)">Withdrawals Only</div><div class="sub">${esc(ACTOR)}</div></div>
+    </div>
+    <div class="c">${renderPendingWithdrawalsBlock(AG?.pendingWithdrawals || [])}</div>`;
+  },
+  AgentHistory() {
+    const list = (AG?.recentWithdrawals || []).filter(t => {
+      const q = wdFilterQ.toLowerCase();
+      if (wdFilterMethod !== 'ALL' && t.m !== wdFilterMethod) return false;
+      if (q && ![t.id, t.u, t.uid, t.acc].some(v => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+    return `<div class="c">
+      <div class="toolbar">
+        <h2 style="margin:0">Recent Withdrawals (${list.length})</h2>
+        <div class="row">
+          <input placeholder="Filter ID, player, phone…" value="${esc(wdFilterQ)}" oninput="wdFilterQ=this.value;R()">
+          ${btn('Export CSV', 'exportWithdrawals', {}, 'm')}
+        </div>
+      </div>
+      ${list.length ? tbl(['ID', 'Player', 'Method', 'Amount', 'Account', 'Status', 'Age'], list.map(t => [
+        `<span class="mono">${esc(t.id)}</span>`, esc(t.u), esc(t.m), '<b>' + etb(t.amt) + '</b>', `<code>${esc(t.acc || '—')}</code>`, badge(t.st), ago(t.at)
+      ])) : empty('No withdrawal history yet')}
+    </div>`;
+  },
+  Overview() {
+    const v = D.vault, gs = D.gameStats || [];
+    const rs = D.rangeSummary || {
+      key: adminRange, label: adminRange === 'all' ? 'All Time' : adminRange,
+      bets: gs.reduce((a, g) => a + g.bets, 0),
+      wagered: gs.reduce((a, g) => a + g.wagered, 0),
+      paid: gs.reduce((a, g) => a + g.paid, 0),
+      ggr: v.ggrToday, ngr: v.ngrMonth, rtp: 0,
+      deposits: 0, withdrawals: 0, bonuses: 0,
+      activePlayers: (D.users || []).length, newUsers: 0, totalUsers: D.totalUsers
+    };
+    const rtp = rs.wagered ? (rs.paid / rs.wagered) * 100 : (rs.rtp || 0);
+    const pw = D.pendingWithdrawals.reduce((a, t) => a + Number(t.amount), 0);
+    const filteredUsers = filterPlayers(D.users || [], userListQ);
+    return `<div class="range-bar">
+      <div class="range-pills" role="group" aria-label="Timeframe filter">
+        ${ADMIN_TIMEFRAMES.map(([k, lbl]) => `<button type="button" class="range-chip ${adminRange === k ? 'on' : ''}" data-act="setRange" data-r="${k}">${lbl}</button>`).join('')}
+      </div>
+      <div class="row">
+        ${badge('Window: ' + (rs.label || adminRange), 'in')}
+        ${badge((rs.bets || 0) + ' bets', 'pu')}
+        ${badge((rs.activePlayers || 0) + ' active / ' + D.totalUsers + ' users', 'ok')}
+      </div>
+    </div>
+    <div class="quick-strip">
+      ${btn(dkIco('plus', 14) + ' Manual Top-up', 'quickTopup', {}, 'g2')}
+      ${btn(dkIco('wallet', 14) + ' Deposits (' + D.pendingDeposits.length + ')', 'navGo', { page: 'Deposits' }, D.pendingDeposits.length ? 'am' : 'm')}
+      ${btn(dkIco('transfer', 14) + ' Withdrawals (' + D.pendingWithdrawals.length + ')', 'navGo', { page: 'Withdrawals' }, D.pendingWithdrawals.length ? 'am' : 'm')}
+      ${btn(dkIco('archive', 14) + ' Run 12h Audit', 'runAudit12h', {}, 'm')}
+      ${btn(dkIco('chart', 14) + ' Export Players CSV', 'exportUsers', {}, 'm')}
+    </div>
+    <div class="g">
+      <div class="c kpi"><div class="k">GGR (${esc(rs.label)})</div><div class="v" style="color:${rs.ggr >= 0 ? 'var(--ac)' : 'var(--rd)'}">${etb(rs.ggr)}</div><div class="sub">${rs.bets} settled bets</div></div>
+      <div class="c kpi"><div class="k">NGR (${esc(rs.label)})</div><div class="v">${etb(rs.ngr)}</div><div class="sub">Bonuses: ${etb(rs.bonuses)}</div></div>
+      <div class="c kpi"><div class="k">Wagered (${esc(rs.label)})</div><div class="v">${etb(rs.wagered)}</div><div class="sub">Paid Out: ${etb(rs.paid)}</div></div>
+      <div class="c kpi"><div class="k">Deposits / Withdrawals</div><div class="v" style="font-size:17px;color:var(--cy)">${etb(rs.deposits)}</div><div class="sub">Paid WD: ${etb(rs.withdrawals)}</div></div>
+      <div class="c kpi"><div class="k">Active / Total Users</div><div class="v">${rs.activePlayers} / ${D.totalUsers}</div><div class="sub">${rs.newUsers || 0} new in ${esc(rs.label)}</div></div>
+      <div class="c kpi"><div class="k">Actual RTP / Target</div><div class="v">${rtp.toFixed(1)}%</div><div class="sub">Target ${D.settings.targetRtp}% · Keno ${D.settings.kenoRtp}% · Buffalo ${D.settings.buffaloRtp ?? 70}%</div></div>
+      <div class="c kpi"><div class="k">Pending Queue</div><div class="v" style="color:var(--am)">${D.pendingDeposits.length} Dep / ${D.pendingWithdrawals.length} WD</div><div class="sub">Pending WD: ${etb(pw)}</div></div>
+      <div class="c kpi"><div class="k">Casino Vault</div><div class="v">${etb(v.vault_balance)}</div><div class="sub">All-time Wagered: ${etb(v.total_wagered)}</div></div>
+    </div>
+    <div class="g2cols">
+      <div class="c"><h2>RTP &amp; Volume by Game (${esc(rs.label)})</h2>${renderRtpSvgChart(gs, D.settings.targetRtp)}</div>
+      <div class="c">
+        <h2>Cashflow Snapshot (${esc(rs.label)})</h2>
+        ${renderCashflowSvg(rs.ggr, rs.ngr, pw)}
+        <div class="li"><span>Verify Gateway</span>${badge(D.system?.verifyMode || 'Built-in', 'in')}</div>
+        <div class="li"><span>Withdrawal Agent PIN</span>${badge(D.system?.agentPinConfigured ? 'Configured' : 'Not Set', D.system?.agentPinConfigured ? 'ok' : 'wa')}</div>
+      </div>
+    </div>
+    <div class="c" id="overviewUsersCard">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0">Many Users Directory (${filteredUsers.length} of ${D.totalUsers})</h2>
+          <span class="k">Per-timeframe stats (${esc(rs.label)}). Click <b>Bets</b> on any player to filter their bets below.</span>
+        </div>
+        <div class="row">
+          <input placeholder="Filter ID, name, @user…" value="${esc(userListQ)}" oninput="userListQ=this.value;R()">
+          <select onchange="userStatusFilter=this.value;R()">
+            <option value="ALL" ${userStatusFilter==='ALL'?'selected':''}>All Statuses</option>
+            <option value="active" ${userStatusFilter==='active'?'selected':''}>Active</option>
+            <option value="BONUS" ${userStatusFilter==='BONUS'?'selected':''}>Has Bonus (50x)</option>
+            <option value="suspended" ${userStatusFilter==='suspended'?'selected':''}>Suspended</option>
+            <option value="banned" ${userStatusFilter==='banned'?'selected':''}>Banned</option>
+          </select>
+        </div>
+      </div>
+      ${playersTable(D.users || [], userListQ, { rangeMode: true, scroll: true })}
+    </div>
+    <div class="c" id="overviewBetsCard">
+      ${renderBetsListBlock({ scroll: true })}
+    </div>
+    <div class="c"><h2>Latest Transactions</h2>${tbl(['Type', 'Player', 'Amount', 'Status', 'Age'], D.recentTransactions.slice(0, 12).map(t => [badge(t.type, t.type === 'BONUS' ? 'pu' : ''), esc(t.recipient_name || t.username || t.user_id), etb(t.amount), badge(t.status), ago(t.created_at)]))}</div>`;
+  },
+  Deposits() {
+    const q = depFilterQ.toLowerCase();
+    const p = D.pendingDeposits.filter(t => {
+      if (depFilterMethod !== 'ALL' && t.method !== depFilterMethod) return false;
+      if (q && ![t.txn_id, t.username, t.user_id, t.bank_txn_id].some(v => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const recDeps = (D.dep || []).filter(t => {
+      if (depFilterMethod !== 'ALL' && t.m !== depFilterMethod) return false;
+      if (depStatusFilter === 'VERIFIED' && !(t.st === 'approved' && t.bankRef)) return false;
+      if (depStatusFilter !== 'ALL' && depStatusFilter !== 'VERIFIED' && t.st !== depStatusFilter) return false;
+      if (q && ![t.id, t.u, t.uid, t.bankRef, t.remarks].some(v => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const rq = rejDepFilterQ.toLowerCase();
+    const rejList = (D.rejectedDeposits || []).filter(t => {
+      if (depFilterMethod !== 'ALL' && t.m !== depFilterMethod) return false;
+      if (rq && ![t.id, t.u, t.uid, t.bankRef, t.remarks, t.st].some(v => String(v || '').toLowerCase().includes(rq))) return false;
+      return true;
+    });
+    const fdbMin = D.settings.firstDepBonusMin ?? 300, fdbPct = D.settings.firstDepBonusPct ?? 20;
+    return `<div class="c">
+      <div class="toolbar">
+        <h2 style="margin:0">Pending Deposits (${p.length})</h2>
+        <div class="row">
+          <input placeholder="Search ID, player, ref…" value="${esc(depFilterQ)}" oninput="depFilterQ=this.value;R()">
+          <select onchange="depFilterMethod=this.value;R()">
+            <option value="ALL" ${depFilterMethod==='ALL'?'selected':''}>All Methods</option>
+            <option value="Telebirr" ${depFilterMethod==='Telebirr'?'selected':''}>Telebirr</option>
+            <option value="CBE" ${depFilterMethod==='CBE'?'selected':''}>CBE</option>
+          </select>
+          ${btn('Export CSV', 'exportDeposits', {}, 'm')}
+        </div>
+      </div>
+      ${p.length ? tbl(['ID', 'Player', 'Method', 'Target Acc / Agent', 'Amount', '1st Dep Bonus', 'Reference', 'Age', 'Action'], p.map(t => {
+        const amt = Number(t.amount || 0);
+        const bonusEst = amt >= fdbMin ? `+${fdbPct}% (${etb(amt * fdbPct / 100)})` : '—';
+        const targetDisp = t.target_account_name
+          ? `${esc(t.target_account_name)} (${esc(t.agent_assigned || 'Owner')})`
+          : esc(t.agent_assigned || 'Owner');
+        return [
+          `<span class="mono">${esc(t.txn_id)}</span>`,
+          esc(t.username || t.user_id),
+          esc(t.method),
+          badge(targetDisp, 'in'),
+          '<b>' + etb(amt) + '</b>',
+          amt >= fdbMin ? badge(bonusEst, 'pu') : `<span class="k">&lt; ${fdbMin} ETB</span>`,
+          esc(t.bank_txn_id || '—'),
+          ago(t.created_at),
+          btn('Approve', 'depOk', { id: t.txn_id, ref: t.bank_txn_id || '' }, 'g2') + btn('Reject', 'depNo', { id: t.txn_id }, 'r')
+        ];
+      })) : empty('No pending deposits 🎉')}
+    </div>
+    <div class="c">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0">Verified &amp; Recent Deposits (${recDeps.length})</h2>
+          <span class="k">Shows bank transaction number (FT / Telebirr ID), user, amount, time, and verification status.</span>
+        </div>
+        <div class="row">
+          <select onchange="depStatusFilter=this.value;R()">
+            <option value="ALL" ${depStatusFilter==='ALL'?'selected':''}>All Statuses</option>
+            <option value="VERIFIED" ${depStatusFilter==='VERIFIED'?'selected':''}>Verified (With Ref)</option>
+            <option value="approved" ${depStatusFilter==='approved'?'selected':''}>Approved</option>
+            <option value="pending" ${depStatusFilter==='pending'?'selected':''}>Pending</option>
+            <option value="rejected" ${depStatusFilter==='rejected'?'selected':''}>Rejected</option>
+            <option value="failed" ${depStatusFilter==='failed'?'selected':''}>Failed (Auto-Verify)</option>
+          </select>
+        </div>
+      </div>
+      ${recDeps.length ? tbl(['Txn No / Ref', 'ID', 'User', 'Method', 'Amount', 'Time', 'Status'], recDeps.slice(0, 60).map(t => {
+        const refHtml = t.bankRef
+          ? `<code>${esc(t.bankRef)}</code> ` + btn('Copy', 'copy', { v: t.bankRef }, 'm')
+          : '<span class="k">—</span>';
+        const stBadge = t.st === 'approved' && t.bankRef
+          ? badge('verified', 'ok')
+          : badge(t.st === 'failed' ? 'FAILED (Auto-Verify)' : t.st, BC[t.st]);
+        return [
+          refHtml,
+          `<span class="mono">${esc(t.id)}</span>`,
+          `${esc(t.u)} <span class="k">(${esc(t.uid)})</span>`,
+          `${esc(t.m)} · <span class="k">${esc(t.agent || 'Owner')}</span>`,
+          '<b>' + etb(t.amt) + '</b>',
+          `${esc(fmtTime(t.at))} <span class="k">(${ago(t.at)})</span>`,
+          stBadge
+        ];
+      })) : empty('No matching deposits')}
+    </div>
+    <div class="c">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0">Rejected &amp; Failed Deposits Review (${rejList.length})</h2>
+          <span class="k">Includes manually <b>REJECTED</b> and auto-verify <b>FAILED</b> deposits. <b>Re-review</b> moves an entry back to Pending for manual check (no auto-credit).</span>
+        </div>
+        <div class="row">
+          <input placeholder="Filter rejected ID, user, ref, reason…" value="${esc(rejDepFilterQ)}" oninput="rejDepFilterQ=this.value;R()">
+        </div>
+      </div>
+      ${rejList.length ? tbl(['ID', 'User', 'Method / Ref', 'Amount', 'Status', 'Reason', 'Time', 'Action'], rejList.slice(0, 60).map(t => {
+        const isFailed = t.st === 'failed';
+        const stLabel = isFailed ? badge('FAILED (Auto-Verify)', 'wa') : badge('REJECTED', 'no');
+        const refTxt = t.bankRef ? ` · <code>${esc(t.bankRef)}</code>` : '';
+        return [
+          `<span class="mono">${esc(t.id)}</span>`,
+          `${esc(t.u)} <span class="k">(${esc(t.uid)})</span>`,
+          `${esc(t.m)}${refTxt}`,
+          '<b>' + etb(t.amt) + '</b>',
+          stLabel,
+          `<span class="k" style="color:var(--tx)">${esc(t.remarks || 'No reason recorded')}</span>`,
+          `${esc(fmtTime(t.at))} <span class="k">(${ago(t.at)})</span>`,
+          btn('Re-review', 'depRereview', { id: t.id, st: isFailed ? 'FAILED' : 'REJECTED', amt: etb(t.amt) }, 'am')
+        ];
+      })) : empty('No rejected or failed deposits 🎉')}
+    </div>`;
+  },
+  Withdrawals() {
+    const rec = D.wd.filter(t => {
+      const q = wdFilterQ.toLowerCase();
+      if (wdFilterMethod !== 'ALL' && t.m !== wdFilterMethod) return false;
+      if (q && ![t.id, t.u, t.recipientName, t.playerName, t.uid, t.acc, t.payoutRef, t.agent].some(v => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+    return `<div class="c">${renderPendingWithdrawalsBlock(D.pendingWithdrawals)}</div>
+    <div class="c"><h2>Recent Withdrawals</h2>${tbl(['ID', 'First Name / Player', 'First Deposit', 'Method', 'Amount', 'Account', 'Payout Verification', 'Status', 'Age'], rec.slice(0, 40).map(t => [
+      `<span class="mono">${esc(t.id)}</span>`, esc(t.recipientName || t.playerName || t.u), formatFirstDepositCell(t), esc(t.m), etb(t.amt), `<code>${esc(t.acc || '—')}</code>`,
+      t.payoutVerified ? badge('SMS ✓ ' + (t.payoutRef || ''), 'ok') + ` <span class="k">${esc(t.agent || t.processedBy || '')}</span>` : (t.payoutRef ? badge(t.payoutRef, 'in') : badge(t.processedBy || 'Manual', 'wa')),
+      badge(t.st), ago(t.at)
+    ]))}</div>`;
+  },
+  'Accounts & SMS'() {
+    const fr = FR;
+    if (!fr) return `<div class="c"><h2>Loading Accounts, Owner Wallet &amp; SMS Desk…</h2><p class="k">Fetching active Telebirr/CBE accounts, reconciliation report, and AK Finance ledger…</p></div>`;
+    const accs = fr.accounts || [];
+    const pT = accs.find(a => a.method === 'Telebirr' && a.is_primary && a.is_active) || accs.find(a => a.method === 'Telebirr' && a.is_active);
+    const pC = accs.find(a => a.method === 'CBE' && a.is_primary && a.is_active) || accs.find(a => a.method === 'CBE' && a.is_active);
+    const totDep = (fr.agentSummary || []).reduce((s, x) => s + Number(x.depositsAmount || 0), 0);
+    const totFloat = (fr.agentSummary || []).reduce((s, x) => s + Number(x.floatFromOwner || 0), 0);
+    const totWd = (fr.agentSummary || []).reduce((s, x) => s + Number(x.withdrawalsAmount || 0), 0);
+    const totWdVer = (fr.agentSummary || []).reduce((s, x) => s + Number(x.withdrawalsVerifiedCount || 0), 0);
+    const qSms = smsFilterQ.toLowerCase();
+    const smsRows = (fr.smsFeed || []).filter(s => !qSms || [s.bank, s.txType, s.ref, s.party, s.recipientAccount, s.agentName, s.claimedUsername, s.claimedTxnId].some(v => String(v || '').toLowerCase().includes(qSms)));
+    const unv = fr.unverifiedWithdrawals || [];
+
+    return `<div class="g">
+      <div class="c kpi"><div class="k">Owner Wallet Balance</div><div class="v" style="color:var(--ac)">${etb(fr.ownerWalletBalance)}</div><div class="sub">Float Sent: ${etb(totFloat)}</div></div>
+      <div class="c kpi"><div class="k">Active Telebirr</div><div class="v" style="font-size:16px;color:var(--cy)">${pT ? esc(pT.account_number) : 'None'}</div><div class="sub">${pT ? `${esc(pT.account_name)} · ${esc(pT.owner_label)}` : 'Set a primary Telebirr'}</div></div>
+      <div class="c kpi"><div class="k">Active CBE</div><div class="v" style="font-size:16px;color:var(--am)">${pC ? esc(pC.account_number) : 'None'}</div><div class="sub">${pC ? `${esc(pC.account_name)} · ${esc(pC.owner_label)}` : 'Set a primary CBE'}</div></div>
+      <div class="c kpi"><div class="k">Deposits / Payouts</div><div class="v" style="font-size:16px">${etb(totDep)}</div><div class="sub">Paid: ${etb(totWd)} (${totWdVer} SMS ✓)</div></div>
+    </div>
+
+    <div class="c">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0">🏦 Telebirr &amp; CBE Deposit Accounts Switcher</h2>
+          <p class="k" style="margin:3px 0 0">Switch active deposit account holder &amp; number instantly for players in Homepage Deposit.</p>
+        </div>
+        ${btn('+ Add Telebirr / CBE Account', 'accNew', {}, 'g2')}
+      </div>
+      ${accs.length ? tbl(['Provider', 'Account Name', 'Number / Phone', 'Owner / Agent', 'State', 'Actions'], accs.map(a => [
+        badge(a.method, a.method === 'CBE' ? 'in' : 'pu'),
+        `<b>${esc(a.account_name)}</b>${a.notes ? `<br><span class="k">${esc(a.notes)}</span>` : ''}`,
+        `<code>${esc(a.account_number)}</code> ${btn('Copy', 'copy', { v: a.account_number }, 'm')}`,
+        badge(a.owner_label || 'Owner', a.owner_label === 'Owner' ? 'in' : 'wa'),
+        (a.is_primary ? badge('PRIMARY', 'ok') : '') + ' ' + badge(a.is_active ? 'Active' : 'Disabled', a.is_active ? 'ok' : 'no'),
+        (a.is_primary ? '' : btn('Set Primary', 'accPrimary', { id: a.id }, 'g2')) +
+        btn(a.is_active ? 'Disable' : 'Enable', 'accToggle', { id: a.id }, 'm') +
+        btn('Edit', 'accEdit', { id: a.id }, 'm') +
+        btn('Del', 'accDelete', { id: a.id, name: a.account_name }, 'r')
+      ])) : empty('No deposit accounts configured')}
+    </div>
+
+    <div class="g2cols">
+      <div class="c">
+        <div class="toolbar">
+          <div>
+            <h2 style="margin:0">💸 Owner Wallet &amp; Sent-SMS Deduction</h2>
+            <p class="k" style="margin:3px 0 0">Paste the Telebirr or CBE SMS sent to Agent 1 to deduct Owner balance and log Agent float.</p>
+          </div>
+          <div class="row">
+            ${btn('Set Balance', 'ownerBalModal', {}, 'm')}
+            ${btn('+ Send Float SMS', 'ownerSendSmsModal', {}, 'g2')}
+          </div>
+        </div>
+        ${(fr.ledger || []).length ? tbl(['Type', 'Bank', 'Agent', 'Amount', 'Owner Bal', 'Bank Ref', 'Age'], fr.ledger.slice(0, 25).map(l => [
+          badge(l.entry_type === 'OWNER_TO_AGENT' ? 'Sent -> Agent' : l.entry_type === 'AGENT_TO_OWNER' ? 'Returned' : 'Manual Adj', l.entry_type === 'OWNER_TO_AGENT' ? 'wa' : 'ok'),
+          esc(l.method),
+          esc(l.agent_name),
+          `<b>${etb(l.amount)}</b>`,
+          `<span class="k">${etb(l.owner_balance_before)} →</span> <b>${etb(l.owner_balance_after)}</b>`,
+          l.bank_ref ? `<code>${esc(l.bank_ref)}</code>` : '—',
+          ago(l.created_at)
+        ])) : empty('No Owner <-> Agent transfers logged yet.')}
+      </div>
+
+      <div class="c">
+        <h2>📊 Agent &amp; Owner Reconciliation</h2>
+        <p class="k" style="margin-top:0">Net Cash Held = Verified Deposits + Float from Owner − Withdrawals Paid − Returned</p>
+        ${(fr.agentSummary || []).length ? tbl(['Agent / Owner', 'Deposits (+)', 'Float (+)', 'Paid (-)', 'Net Held'], fr.agentSummary.map(s => [
+          `<b>${esc(s.agent)}</b>`,
+          `${etb(s.depositsAmount)}<br><span class="k">${s.depositsCount} deps</span>`,
+          etb(s.floatFromOwner),
+          `${etb(s.withdrawalsAmount)}<br><span class="k">${s.withdrawalsVerifiedCount}/${s.withdrawalsCount} SMS ✓</span>`,
+          `<b style="color:${s.netCashHeld >= 0 ? 'var(--ac)' : 'var(--rd)'}">${etb(s.netCashHeld)}</b>`
+        ])) : empty('No reconciliation rows yet.')}
+      </div>
+    </div>
+
+    <div class="c">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0">📱 AK Finance Webhook &amp; Multi-Agent Devices</h2>
+          <p class="k" style="margin:3px 0 0">Paste these URLs into AK Finance → Settings → Server Sync (HTTP GET or POST).</p>
+        </div>
+        ${btn('+ Add SMS Agent (Agent 1)', 'smsAgentNew', {}, 'g2')}
+      </div>
+      <div class="li">
+        <span><b>Owner Master Webhook URL</b><br><code id="ownerWhCode">${esc(fr.ownerWebhookUrl)}</code></span>
+        <span class="row">${btn('Copy URL', 'copy', { v: fr.ownerWebhookUrl }, 'g2')}${btn('Copy Token', 'copy', { v: fr.secretToken }, 'm')}</span>
+      </div>
+      ${(fr.smsAgents || []).length ? tbl(['Agent Name', 'Match Text', 'Status', 'Webhook Link for AK Finance', 'Action'], fr.smsAgents.map(a => [
+        `<b>${esc(a.name)}</b>`,
+        `<code>${esc(a.match_text || 'token-auth')}</code>`,
+        badge(a.active ? 'Active' : 'Paused', a.active ? 'ok' : 'no'),
+        `<code>${esc(a.webhookUrl)}</code>`,
+        btn('Copy URL', 'copy', { v: a.webhookUrl }, 'g2') + btn(a.active ? 'Pause' : 'Resume', 'smsAgentToggle', { id: a.id }, 'm')
+      ])) : empty('No extra agent phones registered yet — click "+ Add SMS Agent (Agent 1)" to connect another cashier phone.')}
+    </div>
+
+    ${unv.length ? `<div class="c">
+      <h2>🔍 Unverified Withdrawals (${unv.length}) — Match with Outgoing Transfer SMS</h2>
+      ${tbl(['Txn ID', 'First Name / Player', 'Method', 'Amount', 'Send To', 'Status', 'Action'], unv.slice(0, 20).map(w => {
+        const pname = w.recipient_name || w.recipientName || w.playerName || w.username || w.user_id || '';
+        return [
+          `<span class="mono">${esc(w.txn_id)}</span>`,
+          esc(pname),
+          badge(w.method, w.method === 'CBE' ? 'in' : 'pu'),
+          `<b>${etb(w.amount)}</b>`,
+          `<code>${esc(w.sender_account)}</code>`,
+          badge(w.status),
+          btn('Check SMS', 'checkWdSms', { id: w.txn_id, amt: etb(w.amount), acc: w.sender_account, m: w.method, pname }, 'm') +
+          btn('Verify via SMS', 'matchWdSms', { id: w.txn_id, amt: etb(w.amount), acc: w.sender_account, pname }, 'g2')
+        ];
+      }))}
+    </div>` : ''}
+
+    <div class="c">
+      <div class="toolbar">
+        <h2 style="margin:0">🧾 Live SMS Ledger (Deposits + Payouts · ${smsRows.length})</h2>
+        <input placeholder="Filter ref, party, phone, player, agent…" value="${esc(smsFilterQ)}" oninput="smsFilterQ=this.value;R()">
+      </div>
+      ${smsRows.length ? tbl(['Bank', 'Type', 'Agent', 'Amount', 'Party / Recipient Acc', 'Player / Payout Link', 'Ref', 'Status', 'Age'], smsRows.map(s => [
+        badge(s.bank, s.bank === 'CBE' ? 'in' : 'pu'),
+        badge(s.txType, s.txType === 'Received' ? 'ok' : 'wa'),
+        esc(s.agentName || 'Owner'),
+        `<b>${etb(s.amount)}</b>${s.balance != null ? `<br><span class="k">Bal ${etb(s.balance)}</span>` : ''}`,
+        `${esc(s.party || '—')}${s.recipientAccount ? `<br><code>${esc(s.recipientAccount)}</code>` : ''}`,
+        s.claimedTxnId ? `<code>${esc(s.claimedTxnId)}</code>${s.claimedUsername ? `<br><span class="k">${esc(s.claimedUsername)}</span>` : ''}` : '<span class="k">Unclaimed</span>',
+        `<code>${esc(s.ref || '—')}</code>`,
+        badge(s.status, s.status === 'Used' || s.status === 'Payout_Verified' ? 'ok' : s.status === 'Unused' ? 'in' : 'wa'),
+        ago(s.createdAt)
+      ])) : empty('No SMS messages synced from AK Finance yet.')}
+    </div>`;
+  },
+  Players() {
+    return `<div class="c">
+      <div class="toolbar">
+        <h2 style="margin:0">Players (${D.totalUsers})</h2>
+        <div class="row">
+          <select onchange="userStatusFilter=this.value;R()">
+            <option value="ALL" ${userStatusFilter==='ALL'?'selected':''}>All Statuses</option>
+            <option value="active" ${userStatusFilter==='active'?'selected':''}>Active</option>
+            <option value="BONUS" ${userStatusFilter==='BONUS'?'selected':''}>Has Bonus / 50x Wager</option>
+            <option value="suspended" ${userStatusFilter==='suspended'?'selected':''}>Suspended</option>
+            <option value="banned" ${userStatusFilter==='banned'?'selected':''}>Banned</option>
+          </select>
+          ${btn('+ Top-up', 'quickTopup', {}, 'g2')}
+          ${btn('Export CSV', 'exportUsers', {}, 'm')}
+        </div>
+      </div>
+      <input placeholder="Search player name, @username or Telegram ID…" value="${esc(SQ)}" oninput="onSearch(this.value)">
+      <div id="ptab">${playersTable(U || D.users)}</div>
+      <p class="k">Bonus credit requires ${D.settings.wagerReqMult || 50}x wagering and cannot be withdrawn directly until wager left hits 0.</p>
+    </div>`;
+  },
+  Bets() {
+    const lbl = D.rangeSummary?.label || 'Selected Range';
+    return `<div class="c"><h2>Game Performance (${esc(lbl)})</h2>${tbl(['Game', 'Bets', 'Wagered', 'Paid Out', 'House Profit', 'Actual / Target RTP'], D.gameStats.map(g => {
+      const tRtp = g.targetRtp || D.settings.targetRtp;
+      return [esc(g.game), g.bets, etb(g.wagered), etb(g.paid), etb(g.wagered - g.paid), badge(g.rtp + '% / ' + tRtp + '%', Math.abs(g.rtp - tRtp) <= 8 || g.wagered < 5000 ? 'ok' : 'wa')];
+    }))}<p class="k">Default RTP ${D.settings.targetRtp}% | Keno RTP ${D.settings.kenoRtp}% | Buffalo RTP ${D.settings.buffaloRtp ?? 70}% (includes active + 12h archived rollups).</p></div>
+    <div class="c">${renderBetsListBlock({ scroll: false })}</div>`;
+  },
+  Sports() {
+    const list = SM || [];
+    return `<div class="c"><div class="toolbar"><h2 style="margin:0">Live Sportsbook Fixtures (${list.length})</h2><div class="row">${btn('Sync Live Feed', 'syncSportsFeed', {}, 'm')}${btn('+ Add Match', 'sportNew', {}, 'g2')}</div></div>
+      ${list.length ? tbl(['Sport', 'Match', 'Clock', 'Score', 'Open Bets', 'Exposure', 'Actions'], list.map(m => [
+        esc(m.sport),
+        `<b>${esc(m.home)} vs ${esc(m.away)}</b><br><span class="k">${esc(m.league)}</span>`,
+        badge(m.minute, m.status === 'LIVE' ? 'ok' : 'in'),
+        `<b>${esc(m.score)}</b>`,
+        m.openTickets || 0,
+        etb(m.maxLiability || 0),
+        m.status === 'LIVE'
+          ? btn('Score', 'sportEdit', { id: m.id, title: `${m.home} vs ${m.away}`, hs: m.homeScore, as: m.awayScore, prog: m.progress }) +
+            btn('Settle FT', 'sportSettle', { id: m.id, title: `${m.home} vs ${m.away}`, hs: m.homeScore, as: m.awayScore }, 'g2')
+          : badge('Settled', 'in')
+      ])) : empty('Loading live fixtures…')}
+    </div>`;
+  },
+  Promo() {
+    const wrx = D.settings.wagerReqMult ?? 50, fdp = D.settings.firstDepBonusPct ?? 20, fdm = D.settings.firstDepBonusMin ?? 300;
+    return `<div class="c">
+      <h2>Active Bonus Rules</h2>
+      <div class="li"><span>First Deposit Bonus (${fdm}+ ETB)</span>${badge(`+${fdp}% Credit · ${wrx}x Wager`, 'pu')}</div>
+      <div class="li"><span>Bonus Credit Withdrawal Policy</span>${badge(`Playable Only · No Direct Cashout Until ${wrx}x Cleared`, 'wa')}</div>
+      <div class="li"><span>Welcome Bonus / Referral Bonus</span><span><b>${etb(D.settings.welcomeBonus)}</b> / <b>${etb(D.settings.referralBonus)}</b></span></div>
+    </div>
+    <div class="c"><h2>Promo Codes</h2>${D.promos.length ? D.promos.map(p => `<div class="li"><span><b>${esc(p.c)}</b><br><span class="k">${esc(p.d)}</span></span><span class="row">${badge(p.on ? 'active' : 'off', p.on ? 'ok' : 'no')}${btn(p.on ? 'Disable' : 'Enable', 'promoToggle', { code: p.c }, p.on ? 'm' : 'g2')}</span></div>`).join('') : empty('No promo codes')}<div style="margin-top:10px">${btn('+ New promo', 'promoNew', {}, 'g2')}</div></div>
+    <div class="c"><h2>Cashback &amp; Batch Rewards</h2><p class="k">All bonus payouts credit the player's Bonus Balance with ${wrx}x wagering (cannot be withdrawn directly until wager requirement clears).</p>${btn('Distribute Cashback', 'cashback', {}, 'g2')}${btn('Batch Reward Players', 'reward', {}, 'm')}</div>`;
+  },
+  Settings() {
+    const s = D.settings, sys = D.system || {};
+    return `<div class="g2cols">
+      <div class="c"><h2>RTP &amp; Bonus Economics</h2>
+        <label class="k">Target RTP % (Crash, Slots, Plinko, Roulette, Chicken — 50–99%)</label><input id="s_rtp" type="number" step="0.5" value="${s.targetRtp}">
+        <label class="k">Keno RTP % (Fast Keno &amp; Classic Keno — 50–99%)</label><input id="s_krtp" type="number" step="0.5" value="${s.kenoRtp ?? 70}">
+        <label class="k">Young Buffalo RTP % (50–99%)</label><input id="s_brtp" type="number" step="0.5" value="${s.buffaloRtp ?? 70}">
+        <label class="k">Agent Commission % (0–20%)</label><input id="s_com" type="number" step="0.5" value="${s.agentCommission}">
+        <label class="k">Welcome Bonus (ETB — 0–500)</label><input id="s_wb" type="number" step="1" value="${s.welcomeBonus ?? 20}">
+        <label class="k">Referral Bonus (ETB — 0–1000)</label><input id="s_rb" type="number" step="1" value="${s.referralBonus ?? 10}">
+        <label class="k">Daily Cashback % (1–50%)</label><input id="s_cb" type="number" step="1" value="${s.cashbackPercent ?? 10}">
+        <label class="k">First Deposit Bonus % (0–200%)</label><input id="s_fdp" type="number" step="1" value="${s.firstDepBonusPct ?? 20}">
+        <label class="k">First Deposit Bonus Min (ETB)</label><input id="s_fdm" type="number" step="10" value="${s.firstDepBonusMin ?? 300}">
+        <label class="k">Bonus Wagering Multiplier (e.g. 50x)</label><input id="s_wrx" type="number" step="1" value="${s.wagerReqMult ?? 50}">
+        ${btn('Save Settings', 'saveSet', {}, 'g2')}
+      </div>
+      <div>
+        <div class="c"><h2>💸 Withdrawal Agent Access</h2>
+          <p class="k">Withdrawal Agents sign in to handle <b>pending withdrawals only</b> (Mark Paid / Reject &amp; Refund). They cannot see vault profits, players, deposits, or settings.</p>
+          <div class="li"><span>Agent PIN Status</span>${badge(sys.agentPinConfigured ? (sys.agentPinEnvManaged ? 'Active (Env Var)' : 'Active (Custom DB Hash)') : 'Not Configured', sys.agentPinConfigured ? 'ok' : 'wa')}</div>
+          <div class="li"><span>Agent Direct Link</span><code>${esc(API + '/agent')}</code> ${btn('Copy', 'copy', { v: API + '/agent' }, 'm')}</div>
+          <div style="margin-top:10px">${sys.agentPinEnvManaged ? badge('Managed via AGENT_ADMIN_PIN env var', 'in') : btn(sys.agentPinConfigured ? 'Change Withdrawal Agent PIN' : 'Set Withdrawal Agent PIN', 'setAgentPin', {}, 'am')}</div>
+        </div>
+        <div class="c"><h2>Server &amp; Gateways</h2>
+          <div class="li"><span>Database (<code>DATABASE_URL</code>)</span>${badge(sys.databaseConnected ? 'PostgreSQL Connected' : 'Demo Memory DB', sys.databaseConnected ? 'ok' : 'wa')}</div>
+          <div class="li"><span>Telegram Bot (<code>BOT_TOKEN</code>)</span>${badge(sys.botConfigured ? 'Connected' : 'Demo / Not Set', sys.botConfigured ? 'ok' : 'wa')}</div>
+          <div class="li"><span>Verify Gateway</span>${badge(sys.verifyMode || 'Built-in SMS Ledger', 'in')}</div>
+          <div class="li"><span>Verify Token</span>${badge(sys.verifiTokenSet ? 'Configured' : 'Missing', sys.verifiTokenSet ? 'ok' : 'no')}</div>
+          <div class="li"><span>Sports API Feed</span>${badge(sys.sportsApiConfigured ? 'Live Feed Active' : 'Virtual Engine', sys.sportsApiConfigured ? 'ok' : 'in')}</div>
+          <div class="row" style="margin-top:10px">${btn('Test Verify', 'testVerify', {}, 'g2')}${btn('SMS Dry-Run', 'testSmsParse', {}, 'm')}${btn('Sync Sports', 'syncSportsFeed', {}, 'm')}</div>
+        </div>
+        <div class="c" style="border-color:var(--rd)"><h2>Launch Database Restore (200k Vault)</h2>
+          <p class="k">Wipes test accounts, bets, transactions &amp; audit logs and restores Casino Vault to <b>200,000.00 ETB</b>.</p>
+          ${btn('Restore 200k Launch DB', 'resetLaunchDb', {}, 'r')}
+        </div>
+      </div>
+    </div>`;
+  },
+  Audit() {
+    const q = auditFilterQ.toLowerCase();
+    const list = AL.filter(a => !q || [a.actor, a.action, a.detail, a.ip].some(v => String(v || '').toLowerCase().includes(q)));
+    return `<div class="c">
+      <div class="toolbar">
+        <h2 style="margin:0">Admin &amp; Agent Audit Trail</h2>
+        <div class="row">
+          <input placeholder="Filter actor, action, detail…" value="${esc(auditFilterQ)}" oninput="auditFilterQ=this.value;R()">
+          ${btn('Export CSV', 'exportAudit', {}, 'm')}
+        </div>
+      </div>
+      ${list.length ? tbl(['When', 'Actor', 'Action', 'Detail', 'IP'], list.map(a => [
+        new Date(a.created_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+        esc(a.actor), badge(a.action, String(a.action).includes('agent') ? 'wa' : 'in'), esc(a.detail), `<span class="mono">${esc(a.ip)}</span>`
+      ])) : empty('No audit entries match')}
+    </div>`;
+  },
+  '12h Audit'() {
+    const st = D.retentionStats || { activeBetsInDb: 0, activeAuditLogsInDb: 0, archived12hReports: 0, retentionWindowHours: 12 };
+    const reps = D.reports12h || [];
+    return `<div class="g">
+      <div class="c kpi"><div class="k">Active Bets (&lt;12h)</div><div class="v">${st.activeBetsInDb}</div></div>
+      <div class="c kpi"><div class="k">Active Audit Logs (&lt;12h)</div><div class="v">${st.activeAuditLogsInDb}</div></div>
+      <div class="c kpi"><div class="k">Archived 12h Reports</div><div class="v" style="color:var(--ac)">${st.archived12hReports}</div></div>
+      <div class="c kpi"><div class="k">Retention Window</div><div class="v">${st.retentionWindowHours}h</div></div>
+    </div>
+    <div class="c"><div class="toolbar"><div><h2 style="margin:0">12-Hour Audit Rollup &amp; DB Cleanup</h2><p class="k" style="margin:4px 0 0">Summarizes settled bets &amp; audit logs &gt;12h per game and prunes expired rows.</p></div>${btn('Run 12h Audit &amp; Prune', 'runAudit12h', {}, 'g2')}</div></div>
+    ${BOT ? `<div class="c"><h2>Telegram Bot Status</h2><div class="li"><span>Bot status</span>${badge(BOT.configured ? 'connected' : 'demo / no token', BOT.configured ? 'ok' : 'wa')}</div><div class="li"><span>Bot username</span><code>@${esc(BOT.botUsername)}</code></div><div class="li"><span>Mini App URL</span><code>${esc(BOT.webAppUrl)}</code></div></div>` : ''}
+    <div class="c"><h2>Archived 12-Hour Game Reports (${reps.length})</h2>${reps.length ? tbl(['Period End', 'Game', 'Bets', 'Won / Lost', 'Wagered', 'Paid Out', 'Profit', 'RTP', 'Players'], reps.map(r => [
+      new Date(r.periodEnd || r.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      esc(r.game), r.bets, `${r.won} / ${r.lost}`, etb(r.wagered), etb(r.payout), etb(r.profit), badge(r.rtp + '%', 'in'), r.players
+    ])) : empty('No 12-hour archived reports yet.')}</div>`;
+  },
+  Broadcast() {
+    return `<div class="c" style="padding:10px">
+      <div class="toolbar" style="margin-bottom:8px">
+        <div><h2 style="margin:0">Telegram Broadcast Center</h2><p class="k" style="margin:2px 0 0">Send text, photo, inline button, or scheduled broadcasts to all or selected bot users.</p></div>
+        <a href="/broadcast.html" target="_blank" rel="noopener noreferrer" class="a m" style="text-decoration:none">Open Full Page ↗</a>
+      </div>
+      <iframe id="broadcastFrame" src="/broadcast.html" style="width:100%;min-height:82vh;border:0;border-radius:14px;background:#090b10" onload="try{this.contentWindow.postMessage({type:'ADMIN_AUTH',pin:PIN,actor:ACTOR},window.location.origin)}catch(_){}"></iframe>
+    </div>`;
+  }
+};
+
+const ADMIN_NAV = [
+  ['Overview', 'chart'], ['Deposits', 'wallet'], ['Withdrawals', 'transfer'], ['Accounts & SMS', 'bank'], ['Players', 'users'],
+  ['Bets', 'dice'], ['Sports', 'football'], ['12h Audit', 'archive'], ['Promo', 'gift'], ['Broadcast', 'megaphone'], ['Settings', 'sliders'], ['Audit', 'receipt']
+];
+const AGENT_NAV = [
+  ['AgentQueue', 'transfer', 'Pending Queue'],
+  ['AgentHistory', 'receipt', 'Withdrawal History']
+];
+
+function R() {
+  const navItems = ROLE === 'agent' ? AGENT_NAV : ADMIN_NAV;
+  if (ROLE === 'agent' && !AG) return;
+  if (ROLE === 'admin' && !D) return;
+
+  const cnt = ROLE === 'agent'
+    ? { AgentQueue: AG.pendingWithdrawals.length }
+    : { Deposits: D.pendingDeposits.length, Withdrawals: D.pendingWithdrawals.length };
+
+  $('#nav').innerHTML = navItems.map(([k, i, lbl]) =>
+    `<button type="button" class="${k === page ? 'on' : ''}" onclick="go('${k}')"><span>${dkIco(i, 18)}</span>${esc(lbl || k)}${cnt[k] ? `<i>${cnt[k]}</i>` : ''}</button>`
+  ).join('');
+
+  $('#sidebar').innerHTML = navItems.map(([k, i, lbl]) =>
+    `<button type="button" class="side-btn ${k === page ? 'on' : ''}" onclick="go('${k}')"><span class="ico">${dkIco(i, 17)}</span><span>${esc(lbl || k)}</span>${cnt[k] ? `<span class="cnt">${cnt[k]}</span>` : ''}</button>`
+  ).join('');
+
+  if (V[page]) $('#v').innerHTML = V[page]();
+}
+
+async function go(p) {
+  page = p; scrollTo(0, 0); R();
+  if (ROLE !== 'admin') return;
+  if (p === 'Audit') { const d = await call('/api/admin/audit'); AL = d.success ? d.log : []; R(); }
+  if (p === 'Sports') { const d = await call('/api/admin/sports'); SM = d.success ? d.matches : []; R(); }
+  if (p === 'Accounts & SMS') { await loadFinance(); }
+  if (p === '12h Audit') {
+    const [r12, botRes] = await Promise.all([
+      call('/api/admin/reports-12h'),
+      fetch(API + '/api/bot/status').then(r => r.json()).catch(() => null)
+    ]);
+    if (r12 && r12.success) { D.retentionStats = r12.retentionStats; D.reports12h = r12.reports; }
+    if (botRes && botRes.success) BOT = botRes;
+    R();
+  }
+}
+
+setInterval(() => {
+  if ((!D && !AG) || document.hidden || modalOpen()) return;
+  if (ROLE === 'agent') { load(true); return; }
+  if (['Overview', 'Deposits', 'Withdrawals', 'Bets'].includes(page)) load(true);
+  if (page === 'Accounts & SMS') loadFinance(true);
+  if (page === 'Sports') call('/api/admin/sports').then(d => { if (d.success) { SM = d.matches; R(); } });
+}, 15000);
+</script>
+</body>
+</html>
