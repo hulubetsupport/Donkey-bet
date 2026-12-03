@@ -1066,7 +1066,7 @@ function createMockPool() {
       const t = db.transactions.find(x => x.bank_txn_id === params[0]);
       return t ? { rows: [{ txn_id: t.txn_id, user_id: t.user_id, status: t.status }], rowCount: 1 } : { rows: [], rowCount: 0 };
     }
-    if (low.startsWith('select * from transactions where txn_id=$1')) {
+    if (/^select .+ from transactions where txn_id=\$1/i.test(low)) {
       const t = db.transactions.find(x => {
         if (x.txn_id !== params[0]) return false;
         if (params[1] && x.user_id !== String(params[1])) return false;

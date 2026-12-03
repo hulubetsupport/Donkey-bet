@@ -1,7 +1,7 @@
 {
   "name": "donkiybet-casino-server",
   "version": "4.0.0",
-  "description": "Production Casino & Sportsbook Server for Donkiy Bet",
+  "description": "Production Casino Server for Donkey Bet",
   "main": "server.js",
   "scripts": {
     "dev": "node server.js",

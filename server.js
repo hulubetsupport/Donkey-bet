@@ -87,8 +87,8 @@ let schemaReady = false;
 let chatSendCount = 0;
 
 const CONFIG = {
-  TARGET_RTP: 0.70, AGENT_COMMISSION: 0.02, WELCOME_BONUS: 20, REFERRAL_BONUS: 10,
-  MIN_FIRST_DEP: 50, WAGER_REQ_MULT: 50, DEPOSIT_ODD_REQ: DEFAULT_DEPOSIT_ODD_REQ, DEPOSIT_WAGER_MULT: DEFAULT_DEPOSIT_WAGER_MULT, FIRST_DEP_BONUS_MIN: 300, FIRST_DEP_BONUS_PCT: 20,
+  TARGET_RTP: 0.70, AGENT_COMMISSION: 0.02, WELCOME_BONUS: 15, REFERRAL_BONUS: 30,
+  MIN_FIRST_DEP: 100, WAGER_REQ_MULT: 50, DEPOSIT_ODD_REQ: DEFAULT_DEPOSIT_ODD_REQ, DEPOSIT_WAGER_MULT: DEFAULT_DEPOSIT_WAGER_MULT, FIRST_DEP_BONUS_MIN: 100, FIRST_DEP_BONUS_PCT: 50,
   MIN_DEP: 100, MAX_DEP: 100000, MIN_WTH: 100, MAX_WTH: 50000,
   KENO_RTP: 0.70,   // Keno return-to-player
   BUFFALO_RTP: 0.70, // Young Buffalo return-to-player
@@ -407,6 +407,12 @@ async function ensureSchema() {
         await pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, v]);
       }
     }
+    const bBase = await pool.query(`INSERT INTO system_settings (key,value) VALUES ('bonus_baseline_v2_15_30_50','done') ON CONFLICT (key) DO NOTHING RETURNING key`);
+    if (bBase.rowCount === 1) {
+      for (const [k, v] of [['welcome_bonus', '15'], ['referral_bonus', '30'], ['first_dep_bonus_pct', '50'], ['first_dep_bonus_min', '100']]) {
+        await pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, v]);
+      }
+    }
   } catch (_) {}
   await smsVerifier.ensureSchemaAndToken();
 }
@@ -599,13 +605,16 @@ async function loadActivePaymentAccounts() {
 }
 
 // ---------------------------------------------------------------- static frontend + modular games + sportsbook + telegram bot
-app.get('/', (_q, res) => res.sendFile(path.join(__dirname, 'homepage.html'), { maxAge: 60 * 1000 }));
-app.get(['/admin', '/betadmin', '/betadmin.html', '/agent', '/agent-admin'], (_q, res) => res.sendFile(path.join(__dirname, 'betadmin.html'), { maxAge: 60 * 1000 }));
-app.get(['/broadcast', '/broadcast.html'], (_q, res) => res.sendFile(path.join(__dirname, 'broadcast.html'), { maxAge: 60 * 1000 }));
-app.get('/homepage.html', (_q, res) => res.sendFile(path.join(__dirname, 'homepage.html'), { maxAge: 60 * 1000 }));
-app.get('/game-bridge.js', (_q, res) => res.sendFile(path.join(__dirname, 'game-bridge.js'), { maxAge: 300 * 1000 }));
-app.get('/demo-players.js', (_q, res) => res.sendFile(path.join(__dirname, 'lib', 'demo-players.js'), { maxAge: 300 * 1000 }));
-app.get('/terms-view.js', (_q, res) => res.sendFile(path.join(__dirname, 'lib', 'terms-content.js'), { maxAge: 300 * 1000 }));
+const noCacheHtmlOpts = { maxAge: 0, headers: { 'Cache-Control': 'no-cache, must-revalidate' } };
+app.get('/', (_q, res) => res.sendFile(path.join(__dirname, 'homepage.html'), noCacheHtmlOpts));
+app.get(['/admin', '/betadmin', '/betadmin.html', '/agent', '/agent-admin'], (_q, res) => res.sendFile(path.join(__dirname, 'betadmin.html'), noCacheHtmlOpts));
+app.get(['/broadcast', '/broadcast.html'], (_q, res) => res.sendFile(path.join(__dirname, 'broadcast.html'), noCacheHtmlOpts));
+app.get('/homepage.html', (_q, res) => res.sendFile(path.join(__dirname, 'homepage.html'), noCacheHtmlOpts));
+app.get('/game-bridge.js', (_q, res) => res.sendFile(path.join(__dirname, 'game-bridge.js'), noCacheHtmlOpts));
+app.get('/demo-players.js', (_q, res) => res.sendFile(path.join(__dirname, 'lib', 'demo-players.js'), noCacheHtmlOpts));
+app.get('/terms-view.js', (_q, res) => res.sendFile(path.join(__dirname, 'lib', 'terms-content.js'), noCacheHtmlOpts));
+app.get('/assets/donkiy-2027.css', (_q, res) => res.sendFile(path.join(__dirname, 'public', 'assets', 'donkiy-2027.css'), noCacheHtmlOpts));
+app.get('/assets/donkiy-art.js', (_q, res) => res.sendFile(path.join(__dirname, 'public', 'assets', 'donkiy-art.js'), noCacheHtmlOpts));
 app.use('/assets', express.static(path.join(__dirname, 'public', 'assets'), { maxAge: '7d' }));
 app.use('/src/assets/images', express.static(path.join(__dirname, 'src', 'assets', 'images'), { maxAge: '7d' }));
 
@@ -629,7 +638,7 @@ app.get('/api/public/config', h(async (_q, res) => {
     maxBet: CONFIG.MAX_BET,
     minDep: CONFIG.MIN_DEP,
     minWth: CONFIG.MIN_WTH,
-    botUsername: ENV.BOT_USERNAME || 'Hulubetethbot',
+    botUsername: ENV.BOT_USERNAME || 'Donkeybetbot',
     paymentAccounts: accs.list,
     primaryAccounts: {
       Telebirr: accs.primaryTelebirr,
@@ -2605,5 +2614,5 @@ ensureSchema()
     schemaReady = true;
     smsVerifier.startCbeBackgroundResolver();
     setInterval(() => processAutoPaidWithdrawals().catch(() => {}), AUTO_WITHDRAWAL_POLL_MS).unref();
-    server.listen(PORT, '0.0.0.0', () => console.log(`Donkiy Bet server on 0.0.0.0:${PORT}`));
+    server.listen(PORT, '0.0.0.0', () => console.log(`Donkey Bet server on 0.0.0.0:${PORT}`));
   });

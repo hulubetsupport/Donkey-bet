@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Donkiy Bet · Broadcast Center</title>
+  <title>Donkey Bet · Broadcast Center</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-  <script src="/assets/donkiy-art.js"></script>
+  <script src="/assets/donkiy-art.js?v=202703"></script>
   <style>
     :root{
       --bg:#090b10;--bg2:#0d1017;--card:#121622;--card2:#161b29;--tx:#f8fafc;--mu:#94a3b8;
@@ -63,7 +63,7 @@
 
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <h2 style="margin:0"><span id="bcCrestSlot"></span> Donkiy Bet Telegram Broadcast Composer</h2>
+      <h2 style="margin:0"><span id="bcCrestSlot"></span> Donkey Bet Telegram Broadcast Composer</h2>
       <div class="row">
         <span class="badge" id="botStateBadge">Checking bot…</span>
         <span class="badge ok" id="activeUsersBadge">0 Active Users</span>
@@ -118,7 +118,7 @@
 
         <label class="k">Optional Inline Button Link &amp; Type</label>
         <div class="row">
-          <input id="btnUrlInp" placeholder="https://t.me/DonkiyBetBot/donkiybet" style="flex:1">
+          <input id="btnUrlInp" placeholder="https://t.me/Donkeybetbot/ethiopia" style="flex:1">
           <select id="btnTypeSel" style="max-width:155px">
             <option value="url">Open Link (URL)</option>
             <option value="webapp">Mini App (WebApp)</option>
@@ -163,7 +163,7 @@ let cachedUsers = [];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-if ($('bcCrestSlot')) $('bcCrestSlot').innerHTML = Art.crestSvg ? Art.crestSvg(22) : '';
+if ($('bcCrestSlot')) $('bcCrestSlot').innerHTML = `<img src="/assets/aistudio/1796309659148_1__a561cd5e.jpg" alt="Donkey Bet" style="width:24px;height:24px;border-radius:5px;object-fit:cover;border:1px solid rgba(245,166,35,.45);display:block">`;
 if ($('btnReloadAll')) $('btnReloadAll').innerHTML = `${dkIco('refresh', 14)} Refresh`;
 if ($('btnSendBroadcast')) $('btnSendBroadcast').innerHTML = `${dkIco('send', 14)} Send Broadcast`;
 if ($('progressTitle')) $('progressTitle').innerHTML = `${dkIco('megaphone', 16)} Broadcast Sending Progress`;

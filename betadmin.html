@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Donkiy Bet · Command Center 2027</title>
+  <title>Donkey Bet · Command Center 2027</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-  <script src="/assets/donkiy-art.js"></script>
+  <script src="/assets/donkiy-art.js?v=202703"></script>
   <style>
     :root{
       --bg:#090b10;--bg2:#0d1017;--card:#121622;--card2:#161b29;--tx:#f8fafc;--mu:#94a3b8;
@@ -26,7 +26,9 @@
     .auth-shell{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(ellipse at top,rgba(245,166,35,.14),transparent 52%),radial-gradient(ellipse at bottom right,rgba(20,195,142,.08),transparent 50%),var(--bg)}
     #login{width:100%;max-width:410px;background:var(--card);border:1px solid var(--bd2);border-radius:20px;padding:24px;box-shadow:var(--sh)}
     .brand-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}
-    .brand-logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(145deg,#161b29,#0d1017);border:1px solid rgba(245,166,35,.38);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(245,166,35,.18);flex-shrink:0}
+    .brand-logo{width:46px;height:46px;border-radius:8px;overflow:hidden;background:linear-gradient(145deg,#161b29,#0d1017);border:1px solid rgba(245,166,35,.48);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 20px rgba(245,166,35,.18);flex-shrink:0}
+    .brand-logo img,#topBrandCrest img{width:100%;height:100%;object-fit:cover;display:block}
+    #topBrandCrest{width:28px;height:28px;border-radius:6px;overflow:hidden;border:1px solid rgba(245,166,35,.45);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
     .brand-head h2{margin:0;font-size:19px;font-weight:800;letter-spacing:-.02em}
     .brand-head small{display:block;color:var(--mu);font-size:12px;margin-top:2px}
     .role-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--bg2);border:1px solid var(--bd);border-radius:12px;padding:4px;margin-bottom:14px}
@@ -148,7 +150,7 @@
     <div class="brand-head">
       <div class="brand-logo" id="authBrandCrest"></div>
       <div>
-        <h2>Donkiy Bet Control 2027</h2>
+        <h2>Donkey Bet Control 2027</h2>
         <small>Master Admin &amp; Withdrawal Agent Portal</small>
       </div>
     </div>
@@ -200,7 +202,7 @@
 
 <div class="shell" id="app">
   <header class="topbar">
-    <h1><span id="topBrandCrest"></span> <span id="topTitle">Donkiy Bet Admin</span> <span class="b ok" id="roleBadge">Master Admin</span></h1>
+    <h1><span id="topBrandCrest"></span> <span id="topTitle">Donkey Bet Admin</span> <span class="b ok" id="roleBadge">Master Admin</span></h1>
     <span class="b in" id="upd">…</span>
     <button class="a m" id="btnTopRefresh" data-act="refresh" title="Refresh data">Refresh</button>
     <button class="a r" id="btnTopLogout" data-act="logout">Exit</button>
@@ -226,8 +228,8 @@ const API = (() => {
 
 const Art = window.DonkiyArt || { crestSvg: () => '', icon: () => '' };
 const dkIco = (n, s = 15) => Art.icon ? Art.icon(n, s) : '';
-if (document.getElementById('authBrandCrest')) document.getElementById('authBrandCrest').innerHTML = Art.crestSvg ? Art.crestSvg(28) : '';
-if (document.getElementById('topBrandCrest')) document.getElementById('topBrandCrest').innerHTML = Art.crestSvg ? Art.crestSvg(24) : '';
+if (document.getElementById('authBrandCrest')) document.getElementById('authBrandCrest').innerHTML = `<img src="/assets/aistudio/1796309659148_1__a561cd5e.jpg" alt="Donkey Bet">`;
+if (document.getElementById('topBrandCrest')) document.getElementById('topBrandCrest').innerHTML = `<img src="/assets/aistudio/1796309659148_1__a561cd5e.jpg" alt="Donkey Bet">`;
 if (document.getElementById('tabAdminRole')) document.getElementById('tabAdminRole').innerHTML = `${dkIco('crown', 14)} Master Admin`;
 if (document.getElementById('tabAgentRole')) document.getElementById('tabAgentRole').innerHTML = `${dkIco('wallet', 14)} Withdrawal Agent`;
 if (document.getElementById('ltoggle')) document.getElementById('ltoggle').innerHTML = dkIco('eye', 15);
@@ -440,7 +442,7 @@ async function login() {
       $('#lerr').textContent = '';
       $('#authShell').style.display = 'none';
       $('#app').style.display = 'block';
-      $('#topTitle').textContent = ROLE === 'agent' ? 'Withdrawal Agent Desk' : 'Donkiy Bet Command 2027';
+      $('#topTitle').textContent = ROLE === 'agent' ? 'Withdrawal Agent Desk' : 'Donkey Bet Command 2027';
       $('#roleBadge').textContent = ROLE === 'agent' ? 'Withdrawals Only' : 'Master Admin';
       $('#roleBadge').className = 'b ' + (ROLE === 'agent' ? 'wa' : 'ok');
       R();
@@ -1070,7 +1072,7 @@ const V = {
       if (rq && ![t.id, t.u, t.uid, t.bankRef, t.remarks, t.st].some(v => String(v || '').toLowerCase().includes(rq))) return false;
       return true;
     });
-    const fdbMin = D.settings.firstDepBonusMin ?? 300, fdbPct = D.settings.firstDepBonusPct ?? 20;
+    const fdbMin = D.settings.firstDepBonusMin ?? 100, fdbPct = D.settings.firstDepBonusPct ?? 50;
     return `<div class="c">
       <div class="toolbar">
         <h2 style="margin:0">Pending Deposits (${p.length})</h2>
@@ -1360,12 +1362,12 @@ const V = {
     </div>`;
   },
   Promo() {
-    const wrx = D.settings.wagerReqMult ?? 50, fdp = D.settings.firstDepBonusPct ?? 20, fdm = D.settings.firstDepBonusMin ?? 300;
+    const wrx = D.settings.wagerReqMult ?? 50, fdp = D.settings.firstDepBonusPct ?? 50, fdm = D.settings.firstDepBonusMin ?? 100;
     return `<div class="c">
       <h2>Active Bonus Rules</h2>
-      <div class="li"><span>First Deposit Bonus (${fdm}+ ETB)</span>${badge(`+${fdp}% Credit · ${wrx}x Wager`, 'pu')}</div>
+      <div class="li"><span>First Deposit Cashback (${fdm}+ ETB)</span>${badge(`+${fdp}% Cashback · ${wrx}x Wager`, 'pu')}</div>
       <div class="li"><span>Bonus Credit Withdrawal Policy</span>${badge(`Playable Only · No Direct Cashout Until ${wrx}x Cleared`, 'wa')}</div>
-      <div class="li"><span>Welcome Bonus / Referral Bonus</span><span><b>${etb(D.settings.welcomeBonus)}</b> / <b>${etb(D.settings.referralBonus)}</b></span></div>
+      <div class="li"><span>Welcome Bonus / Referral Bonus (1st Dep)</span><span><b>${etb(D.settings.welcomeBonus ?? 15)}</b> / <b>${etb(D.settings.referralBonus ?? 30)}</b></span></div>
     </div>
     <div class="c"><h2>Promo Codes</h2>${D.promos.length ? D.promos.map(p => `<div class="li"><span><b>${esc(p.c)}</b><br><span class="k">${esc(p.d)}</span></span><span class="row">${badge(p.on ? 'active' : 'off', p.on ? 'ok' : 'no')}${btn(p.on ? 'Disable' : 'Enable', 'promoToggle', { code: p.c }, p.on ? 'm' : 'g2')}</span></div>`).join('') : empty('No promo codes')}<div style="margin-top:10px">${btn('+ New promo', 'promoNew', {}, 'g2')}</div></div>
     <div class="c"><h2>Cashback &amp; Batch Rewards</h2><p class="k">All bonus payouts credit the player's Bonus Balance with ${wrx}x wagering (cannot be withdrawn directly until wager requirement clears).</p>${btn('Distribute Cashback', 'cashback', {}, 'g2')}${btn('Batch Reward Players', 'reward', {}, 'm')}</div>`;
@@ -1378,11 +1380,11 @@ const V = {
         <label class="k">Keno RTP % (Fast Keno &amp; Classic Keno — 50–99%)</label><input id="s_krtp" type="number" step="0.5" value="${s.kenoRtp ?? 70}">
         <label class="k">Young Buffalo RTP % (50–99%)</label><input id="s_brtp" type="number" step="0.5" value="${s.buffaloRtp ?? 70}">
         <label class="k">Agent Commission % (0–20%)</label><input id="s_com" type="number" step="0.5" value="${s.agentCommission}">
-        <label class="k">Welcome Bonus (ETB — 0–500)</label><input id="s_wb" type="number" step="1" value="${s.welcomeBonus ?? 20}">
-        <label class="k">Referral Bonus (ETB — 0–1000)</label><input id="s_rb" type="number" step="1" value="${s.referralBonus ?? 10}">
+        <label class="k">Welcome Bonus (ETB — 0–500)</label><input id="s_wb" type="number" step="1" value="${s.welcomeBonus ?? 15}">
+        <label class="k">Referral Bonus per 1st Deposit (ETB — 0–1000)</label><input id="s_rb" type="number" step="1" value="${s.referralBonus ?? 30}">
         <label class="k">Daily Cashback % (1–50%)</label><input id="s_cb" type="number" step="1" value="${s.cashbackPercent ?? 10}">
-        <label class="k">First Deposit Bonus % (0–200%)</label><input id="s_fdp" type="number" step="1" value="${s.firstDepBonusPct ?? 20}">
-        <label class="k">First Deposit Bonus Min (ETB)</label><input id="s_fdm" type="number" step="10" value="${s.firstDepBonusMin ?? 300}">
+        <label class="k">First Deposit Cashback % (0–200%)</label><input id="s_fdp" type="number" step="1" value="${s.firstDepBonusPct ?? 50}">
+        <label class="k">First Deposit Cashback Min (ETB)</label><input id="s_fdm" type="number" step="10" value="${s.firstDepBonusMin ?? 100}">
         <label class="k">Bonus Wagering Multiplier (e.g. 50x)</label><input id="s_wrx" type="number" step="1" value="${s.wagerReqMult ?? 50}">
         ${btn('Save Settings', 'saveSet', {}, 'g2')}
       </div>
