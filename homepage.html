@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="description" content="Donkey Bet - Your Winning Starting Point. Play 13 verified instant, Keno, and Crash casino games with fast Telebirr & CBE ETB payouts.">
 <meta name="donkiybet-api" content="">
-<meta name="hulubet-api" content="">
 <meta property="og:title" content="Donkey Bet - Official Instant & Crash Casino">
 <meta property="og:description" content="Play 13 verified instant, Keno & Crash casino games in full screen on Donkey Bet with Telebirr & CBE auto-credit.">
 <title>Donkey Bet — Official Instant &amp; Crash Casino</title>
@@ -13,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;0,9..40,800&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/donkiy-2027.css?v=202704">
+<link rel="stylesheet" href="/assets/donkiy-2027.css?v=202705">
 </head>
 <body>
 
@@ -71,18 +70,10 @@
               <span class="hero-headline">+50% Bonus Credit</span>
             </div>
           </div>
-          <div class="hero-slide" onclick="openLuckyWheelModal()">
-            <img src="/src/assets/images/donkiy_hero_cashback_1796306602002.jpg" alt="Donkey Bet Daily 10% Cashback" style="width:100%;height:100%;object-fit:cover;display:block;">
-            <div class="hero-slide-caption">
-              <span class="hero-kicker">15 BR WELCOME</span>
-              <span class="hero-headline">Daily Cashback &amp; Lucky Spin</span>
-            </div>
-          </div>
         </div>
         <div class="hero-dots" id="heroDots">
           <button type="button" class="hero-dot active" onclick="event.stopPropagation(); setHeroSlide(0)" aria-label="Slide 1"></button>
           <button type="button" class="hero-dot" onclick="event.stopPropagation(); setHeroSlide(1)" aria-label="Slide 2"></button>
-          <button type="button" class="hero-dot" onclick="event.stopPropagation(); setHeroSlide(2)" aria-label="Slide 3"></button>
         </div>
       </div>
 
@@ -951,7 +942,7 @@
 <!-- ========================================================
      MASTER JAVASCRIPT LOGIC
 ======================================================== -->
-<script src="/assets/donkiy-art.js?v=202704"></script>
+<script src="/assets/donkiy-art.js?v=202705"></script>
 <script src="/terms-view.js"></script>
 <script>
 const Art = window.DonkiyArt || {
@@ -990,12 +981,11 @@ function resolveBackendOrigin() {
     return fromQuery;
   }
   const meta = validateBackendUrl(
-    document.querySelector('meta[name="donkiybet-api"]')?.getAttribute('content') ||
-    document.querySelector('meta[name="hulubet-api"]')?.getAttribute('content') || ''
+    document.querySelector('meta[name="donkiybet-api"]')?.getAttribute('content') || ''
   );
   if (meta) return meta;
   let fromSession = '';
-  try { fromSession = validateBackendUrl(sessionStorage.getItem('donkiybet_api') || sessionStorage.getItem('hulubet_api') || ''); } catch (_) {}
+  try { fromSession = validateBackendUrl(sessionStorage.getItem('donkiybet_api') || ''); } catch (_) {}
   if (fromSession) return fromSession;
   if (window.location.hostname.endsWith('.github.io') && DEFAULT_REMOTE_SERVER) return validateBackendUrl(DEFAULT_REMOTE_SERVER);
   return window.location.origin;
@@ -1450,7 +1440,7 @@ function updateBalanceDisplay() {
 
   const wdInfo = document.getElementById('wdInfo');
   if (wdInfo) {
-    const termsMod = window.DonkiyTerms || window.HuluTerms;
+    const termsMod = window.DonkiyTerms;
     const msgs = termsMod?.buildBilingualMessages({
       wagerReqMult, depositOddReq, wagerLeft, depositOddsLeft
     });
@@ -1513,10 +1503,10 @@ async function syncDatabaseBalance(force = false) {
 }
 
 const GAME_ROUTES = {
-  aviator: { key: "aviator", title: "Aviator", sub: "Crash Game", groups: ["hot", "popular", "crash"], status: "LIVE", statusCls: "is-live", img: "/src/assets/images/donkiy_game_aviator_1796306601753.jpg", path: "/Aveiter/" },
-  road: { key: "road", title: "Chicken Road 2", sub: "Street Dash", groups: ["hot", "popular", "crash"], status: "HOT", statusCls: "is-live", img: "/src/assets/images/donkiy_game_chicken_1796306603275.jpg", path: "/Chekn-road/" },
-  keno: { key: "keno", title: "Fast Keno", sub: "Instant Draw", groups: ["hot", "popular", "keno"], status: "LIVE", statusCls: "is-live", img: "/src/assets/images/donkiy_game_keno_1796306602757.jpg", path: "/Keno-fast/" },
-  buffalo: { key: "buffalo", title: "Buffalo Gold Canyon", sub: "Young Buffalo Slot", groups: ["hot", "popular"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_buffalo_1796306603729.jpg", path: "/Buffalo/" },
+  aviator: { key: "aviator", title: "Aviator", sub: "Crash Game", groups: ["hot", "popular", "crash"], status: "LIVE", statusCls: "is-live", img: "", path: "/Aveiter/" },
+  road: { key: "road", title: "Chicken Road 2", sub: "Street Dash", groups: ["hot", "popular", "crash"], status: "HOT", statusCls: "is-live", img: "", path: "/Chekn-road/" },
+  keno: { key: "keno", title: "Fast Keno", sub: "Instant Draw", groups: ["hot", "popular", "keno"], status: "LIVE", statusCls: "is-live", img: "", path: "/Keno-fast/" },
+  buffalo: { key: "buffalo", title: "Buffalo Gold Canyon", sub: "Young Buffalo Slot", groups: ["hot", "popular"], status: "NEW", statusCls: "is-new", img: "", path: "/Buffalo/" },
   jetx: { key: "jetx", title: "Jet-X", sub: "Supersonic Crash", groups: ["hot", "crash"], status: "LIVE", statusCls: "is-live", img: "", path: "/Jet-x/" },
   avia: { key: "avia", title: "Avia Masters", sub: "Flight Crash", groups: ["popular", "crash"], status: "LIVE", statusCls: "is-live", img: "", path: "/Avia-master/" },
   luckychicken: { key: "luckychicken", title: "Lucky Chicken", sub: "Step Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Lucky-Chicken-/" },
@@ -1721,7 +1711,7 @@ let heroSlideIdx = 0, heroTimer = null, heroPaused = false;
 function setHeroSlide(idx) {
   const track = document.getElementById('heroSliderTrack');
   const dots = document.querySelectorAll('#heroDots .hero-dot');
-  const count = dots.length || 3;
+  const count = dots.length || 2;
   heroSlideIdx = ((idx % count) + count) % count;
   if (track) track.style.transform = `translateX(-${heroSlideIdx * 100}%)`;
   dots.forEach((d, i) => d.classList.toggle('active', i === heroSlideIdx));
@@ -1777,7 +1767,7 @@ const openPromoModal = () => navigateToTab('promotions');
 let termsLangMode = 'both';
 function renderTermsPageContent() {
   const mount = document.getElementById('termsContentMount');
-  const termsMod = window.DonkiyTerms || window.HuluTerms;
+  const termsMod = window.DonkiyTerms;
   if (!mount || !termsMod) return;
   mount.innerHTML = termsMod.renderTermsHtml({
     wagerReqMult,
@@ -1987,7 +1977,7 @@ const COMING_SOON_GAMES = [
 
 let comingSoonNotifySet = new Set();
 try {
-  const saved = JSON.parse(localStorage.getItem('donkiybet_notify_games') || localStorage.getItem('hulubet_notify_games') || '[]');
+  const saved = JSON.parse(localStorage.getItem('donkiybet_notify_games') || '[]');
   if (Array.isArray(saved)) comingSoonNotifySet = new Set(saved);
 } catch (_) {}
 
@@ -2343,7 +2333,7 @@ async function submitWithdrawOrder() {
   if (!amount || amount < 100) return toast("Minimum cashout is 100 ETB", 'warning');
   if (!account) return toast("Account or Phone number required", 'warning');
   const hasDep = totalDepositedBal > 0 || firstDepCompleted;
-  const termsMod = window.DonkiyTerms || window.HuluTerms;
+  const termsMod = window.DonkiyTerms;
   const msgs = termsMod?.buildBilingualMessages({
     wagerReqMult, depositOddReq, wagerLeft, depositOddsLeft
   });

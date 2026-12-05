@@ -1,5 +1,5 @@
 /**
- * HULU BET - Production server (rewrite)
+ * DONKEY BET - Production server
  * Required Render env vars: DATABASE_URL, BOT_TOKEN, ADMIN_PIN (8+ chars)
  * Optional: PORT, ALLOW_QUERY_PIN=1 (lets old admin pages send ?pin= until you update them)
  *
@@ -20,7 +20,11 @@ const { Server } = require('socket.io');
 const cors = require('cors');
 const { Pool } = require('pg');
 const crypto = require('crypto');
-require('dotenv').config();
+if (process.env.NODE_ENV !== 'test') {
+  const hostPort = process.env.PORT;
+  require('dotenv').config({ override: true });
+  if (hostPort) process.env.PORT = hostPort;
+}
 const { createMockPool } = require('./mock-db');
 const { r2, num, cashbackDue, kenoCycleState } = require('./lib/game-math');
 const { createTtlCache, createRateTracker, createChatBuffer } = require('./lib/cache');
@@ -104,7 +108,7 @@ const CASHBACK = {
   hour: Math.min(23, Math.max(0, Number.isFinite(_cbHr) ? _cbHr : 10)),
   minLoss: Math.max(10, Number.isFinite(_cbMin) ? _cbMin : 100)
 };
-const AGENTS = ['Agent1hulubet', 'Agent2hulubet'];
+const AGENTS = ['Agent1donkeybet', 'Agent2donkeybet'];
 const PAY_METHODS = ['Telebirr', 'CBE'];
 
 // ---------------------------------------------------------------- helpers
@@ -339,7 +343,7 @@ async function ensureSchema() {
     `ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS bonus_amount NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 100, ADD COLUMN IF NOT EXISTS times_used INTEGER DEFAULT 0, ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE`,
     `CREATE TABLE IF NOT EXISTS promo_redemptions (id BIGSERIAL PRIMARY KEY,user_id VARCHAR(64) NOT NULL,code VARCHAR(64) NOT NULL,amount_awarded NUMERIC(14,2) DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW())`,
     `ALTER TABLE promo_redemptions ADD COLUMN IF NOT EXISTS amount_awarded NUMERIC(14,2) DEFAULT 0`,
-    `INSERT INTO promo_codes (code,bonus_amount,max_uses) VALUES ('HULU50',50,100) ON CONFLICT (code) DO NOTHING`,
+    `INSERT INTO promo_codes (code,bonus_amount,max_uses) VALUES ('DONKEY50',50,100) ON CONFLICT (code) DO NOTHING`,
     `CREATE TABLE IF NOT EXISTS sports_bets (ticket_id VARCHAR(64) PRIMARY KEY,bet_id VARCHAR(64),user_id VARCHAR(64),username VARCHAR(128),match_id VARCHAR(64),match_title TEXT,market TEXT,odds NUMERIC(8,2),stake NUMERIC(14,2),potential_win NUMERIC(14,2),cashout_value NUMERIC(14,2),payout NUMERIC(14,2) DEFAULT 0,status VARCHAR(24) DEFAULT 'IN_PLAY',created_at TIMESTAMPTZ DEFAULT NOW(),settled_at TIMESTAMPTZ)`,
     `ALTER TABLE sports_bets ADD COLUMN IF NOT EXISTS ticket_id VARCHAR(64), ADD COLUMN IF NOT EXISTS bet_id VARCHAR(64), ADD COLUMN IF NOT EXISTS user_id VARCHAR(64), ADD COLUMN IF NOT EXISTS username VARCHAR(128), ADD COLUMN IF NOT EXISTS match_id VARCHAR(64), ADD COLUMN IF NOT EXISTS match_title TEXT, ADD COLUMN IF NOT EXISTS market TEXT, ADD COLUMN IF NOT EXISTS odds NUMERIC(8,2), ADD COLUMN IF NOT EXISTS stake NUMERIC(14,2), ADD COLUMN IF NOT EXISTS potential_win NUMERIC(14,2), ADD COLUMN IF NOT EXISTS cashout_value NUMERIC(14,2), ADD COLUMN IF NOT EXISTS payout NUMERIC(14,2) DEFAULT 0, ADD COLUMN IF NOT EXISTS status VARCHAR(24) DEFAULT 'IN_PLAY', ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW(), ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`,
     `CREATE UNIQUE INDEX IF NOT EXISTS uq_sports_ticket ON sports_bets (ticket_id) WHERE ticket_id IS NOT NULL`,

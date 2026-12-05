@@ -5,7 +5,7 @@ const math = require('../lib/game-math');
 module.exports = function createKenoFastModule(ctx, shared) {
   const GAME_NAME = 'KenoFast';
   const router = express.Router();
-  const kenoSecret = () => ctx.CONFIG.KENO_SECRET || process.env.ADMIN_PIN || 'hulu-keno-secret';
+  const kenoSecret = () => ctx.CONFIG.KENO_SECRET || process.env.ADMIN_PIN || 'donkey-keno-secret';
 
   const paytableHandler = (_req, res) => {
     const t = {};

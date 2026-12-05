@@ -1,5 +1,5 @@
 -- ============================================================================
--- HULU BET ULTRA — PRODUCTION LAUNCH & TEST CLEANUP SQL SCRIPT (PostgreSQL)
+-- DONKEY BET — PRODUCTION LAUNCH & TEST CLEANUP SQL SCRIPT (PostgreSQL)
 -- Run this in your SQL Editor (Neon / Render / Supabase / pgAdmin / psql)
 -- Resets all test users, test bets, transactions & logs and initializes the
 -- Casino Vault to 200,000.00 ETB for live production launch.
@@ -104,7 +104,7 @@ ON CONFLICT (id) DO UPDATE SET
 -- 4. Reset Promo Code usage counters & clear cached virtual match state
 UPDATE promo_codes SET times_used = 0;
 INSERT INTO promo_codes (code, bonus_amount, max_uses, times_used, is_active)
-VALUES ('HULU50', 50.00, 100, 0, TRUE)
+VALUES ('DONKEY50', 50.00, 100, 0, TRUE)
 ON CONFLICT (code) DO UPDATE SET times_used = 0, is_active = TRUE;
 
 DELETE FROM system_settings WHERE key = 'sports_fixtures_state';

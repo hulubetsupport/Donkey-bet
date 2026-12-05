@@ -51,7 +51,7 @@ function createSharedHelpers(ctx) {
 
     let g;
     try {
-      const kenoSecret = CONFIG.KENO_SECRET || process.env.ADMIN_PIN || 'hulu-keno-secret';
+      const kenoSecret = CONFIG.KENO_SECRET || process.env.ADMIN_PIN || 'donkey-keno-secret';
       g = math.resolveInstant(gameName, wager, clientData || {}, gameRtp(gameName), CONFIG.MAX_PAYOUT, { kenoSecret });
     } catch (e) {
       if (e instanceof math.Bad) throw new Biz(e.message);
