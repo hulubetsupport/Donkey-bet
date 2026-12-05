@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
   balance NUMERIC(14,2) DEFAULT 0.00,
   bonus_balance NUMERIC(14,2) DEFAULT 0.00,
   wager_requirement_left NUMERIC(14,2) DEFAULT 0.00,
+  deposit_odds_left NUMERIC(14,2) DEFAULT 0.00,
   total_deposited NUMERIC(14,2) DEFAULT 0.00,
   total_wagered NUMERIC(14,2) DEFAULT 0.00,
   total_won NUMERIC(14,2) DEFAULT 0.00,
@@ -64,10 +65,13 @@ CREATE TABLE IF NOT EXISTS universal_bets (
   username VARCHAR(128) DEFAULT '',
   game_name VARCHAR(64) NOT NULL,
   bet_amount NUMERIC(14,2) NOT NULL,
+  rng_roll DOUBLE PRECISION DEFAULT 0,
+  tier_applied VARCHAR(64) DEFAULT '',
   multiplier NUMERIC(10,4) DEFAULT 0,
   payout NUMERIC(14,2) DEFAULT 0.00,
   house_profit NUMERIC(14,2) DEFAULT 0.00,
   status VARCHAR(24) DEFAULT 'IN_FLIGHT',
+  game_data TEXT DEFAULT '{}',
   flight_start TIMESTAMPTZ DEFAULT NOW(),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );

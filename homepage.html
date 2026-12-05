@@ -143,9 +143,6 @@
           <button type="button" class="lobby-tab-chip" data-cat="crash" onclick="filterLobbyCategory('crash', this)">
             <span data-icon="rocket" data-size="14"></span> Crash Games
           </button>
-          <button type="button" class="lobby-tab-chip" data-cat="soon" onclick="filterLobbyCategory('soon', this)">
-            <span data-icon="sparkles" data-size="14"></span> Coming Soon
-          </button>
         </div>
         <button type="button" class="lobby-arrow-btn" onclick="stepCategoryBar()" aria-label="Scroll categories">
           <span data-icon="chevronRight" data-size="16"></span>
@@ -158,7 +155,7 @@
       </div>
     </div>
 
-    <!-- Dynamic Categorized Game Sections (Live & Coming Soon with equal 1:1 tiles) -->
+    <!-- Dynamic Categorized Game Sections (Unified equal 1:1 tiles) -->
     <div class="games-showcase-sections" id="lobbySectionsContainer"></div>
 
     <!-- Floating Support Button -->
@@ -731,23 +728,23 @@
     </div>
   </div>
 
-  <!-- COMING SOON GAME PREVIEW BOTTOM SHEET -->
+  <!-- GAME LAUNCH PREVIEW BOTTOM SHEET -->
   <div class="modal-overlay" id="modalComingSoonPreview" onclick="closeModal('modalComingSoonPreview')">
     <div class="bottom-sheet-card" onclick="event.stopPropagation()" style="max-width:420px;align-items:stretch;">
       <button type="button" class="sheet-close-x" style="background:none;border:none;" onclick="closeModal('modalComingSoonPreview')" aria-label="Close">✕</button>
       <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;">
         <div id="csPreviewThumb" style="width:76px;height:76px;border-radius:var(--radius-xs);overflow:hidden;border:1px solid var(--border-strong);flex-shrink:0;background:#101420;"></div>
         <div style="min-width:0;flex:1;">
-          <span style="color:var(--amber-primary);font-size:10px;font-weight:800;letter-spacing:0.06em;">COMING SOON</span>
+          <span style="color:var(--amber-primary);font-size:10px;font-weight:800;letter-spacing:0.06em;">DONKEY BET ARCADE</span>
           <h3 id="csPreviewTitle" style="font-family:'Bricolage Grotesque',sans-serif;font-size:19px;font-weight:800;margin:2px 0;">Fruty Wild</h3>
-          <div id="csPreviewCat" style="font-size:11.5px;color:var(--text-muted);">Video Slot · Coming Soon</div>
+          <div id="csPreviewCat" style="font-size:11.5px;color:var(--text-muted);">Video Slot · New Release</div>
         </div>
       </div>
       <p style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:14px;">
         Full-screen Telegram Mini App edition on Donkey Bet with server-verified RNG, instant ETB settlement, and live Big Win leaderboard tracking.
       </p>
       <button type="button" class="btn-emerald-huge" id="btnNotifySoonGame" onclick="toggleComingSoonNotifyFromModal()">
-        <span data-icon="bell" data-size="16"></span> Notify Me on Launch
+        <span data-icon="bell" data-size="16"></span> Notify Me When Live
       </button>
     </div>
   </div>
@@ -793,17 +790,23 @@
     <iframe class="viewport-iframe" id="gameIframe" src="about:blank" allow="autoplay; fullscreen"></iframe>
   </div>
 
-  <!-- GAME EXIT CONFIRMATION MODAL -->
-  <div class="modal-overlay" id="modalConfirmExit" style="z-index:650;" onclick="closeModal('modalConfirmExit')">
-    <div class="bottom-sheet-card" onclick="event.stopPropagation()" style="max-width:360px;text-align:center;">
-      <div style="width:46px;height:46px;border-radius:var(--radius-sm);background:rgba(245,180,39,0.14);border:1px solid rgba(245,180,39,0.35);display:flex;align-items:center;justify-content:center;color:var(--amber-primary);margin:0 auto 10px;">
-        <span data-icon="door" data-size="22"></span>
+  <!-- GAME EXIT CONFIRMATION MODAL (CENTERED) -->
+  <div class="modal-overlay is-centered" id="modalConfirmExit" style="z-index:650;" onclick="closeModal('modalConfirmExit')">
+    <div class="exit-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="exitGameDialogTitle" onclick="event.stopPropagation()">
+      <div class="exit-confirm-art-wrap">
+        <div class="exit-confirm-thumb" id="exitGameThumb">
+          <span data-icon="door" data-size="24"></span>
+        </div>
+        <div class="exit-confirm-badge" aria-hidden="true">
+          <span data-icon="door" data-size="13"></span>
+        </div>
       </div>
-      <h3 style="font-family:'Bricolage Grotesque',sans-serif;font-size:18px;font-weight:800;margin-bottom:6px;">Are you sure you want to exit?</h3>
-      <p id="exitGameConfirmDesc" style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">Do you want to leave this game and return to the lobby?</p>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;">
-        <button type="button" class="btn-dark-huge" id="btnCancelExitGame" onclick="closeModal('modalConfirmExit')">Stay</button>
-        <button type="button" class="btn-emerald-huge" id="btnConfirmExitGame" style="padding:12px;font-size:14px;" onclick="confirmCloseGameViewport()">Yes, Exit</button>
+      <div class="exit-confirm-game-tag" id="exitGameTitle">Donkey Bet</div>
+      <h3 class="exit-confirm-title" id="exitGameDialogTitle">Are you sure you want to exit?</h3>
+      <p class="exit-confirm-desc" id="exitGameConfirmDesc">Return to the Donkey Bet lobby? Your wallet balance stays synced.</p>
+      <div class="exit-confirm-actions">
+        <button type="button" class="exit-btn-stay" id="btnCancelExitGame" onclick="closeModal('modalConfirmExit')">Stay</button>
+        <button type="button" class="exit-btn-leave" id="btnConfirmExitGame" onclick="confirmCloseGameViewport()">Yes, Exit</button>
       </div>
     </div>
   </div>
@@ -1503,31 +1506,49 @@ async function syncDatabaseBalance(force = false) {
 }
 
 const GAME_ROUTES = {
-  aviator: { key: "aviator", title: "Aviator", sub: "Crash Game", groups: ["hot", "popular", "crash"], status: "LIVE", statusCls: "is-live", img: "", path: "/Aveiter/" },
-  road: { key: "road", title: "Chicken Road 2", sub: "Street Dash", groups: ["hot", "popular", "crash"], status: "HOT", statusCls: "is-live", img: "", path: "/Chekn-road/" },
-  keno: { key: "keno", title: "Fast Keno", sub: "Instant Draw", groups: ["hot", "popular", "keno"], status: "LIVE", statusCls: "is-live", img: "", path: "/Keno-fast/" },
-  buffalo: { key: "buffalo", title: "Buffalo Gold Canyon", sub: "Young Buffalo Slot", groups: ["hot", "popular"], status: "NEW", statusCls: "is-new", img: "", path: "/Buffalo/" },
-  jetx: { key: "jetx", title: "Jet-X", sub: "Supersonic Crash", groups: ["hot", "crash"], status: "LIVE", statusCls: "is-live", img: "", path: "/Jet-x/" },
-  avia: { key: "avia", title: "Avia Masters", sub: "Flight Crash", groups: ["popular", "crash"], status: "LIVE", statusCls: "is-live", img: "", path: "/Avia-master/" },
-  luckychicken: { key: "luckychicken", title: "Lucky Chicken", sub: "Step Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Lucky-Chicken-/" },
-  roastedchicken: { key: "roastedchicken", title: "Roasted Chicken", sub: "Hot Grill", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Rosted-cheken/" },
-  classickeno: { key: "classickeno", title: "Classic Keno", sub: "20/80 Draw", groups: ["hot", "keno"], status: "NEW", statusCls: "is-new", img: "", path: "/Classic-Keno/" },
+  aviator: { key: "aviator", title: "Aviator", sub: "Crash Game", groups: ["hot", "popular", "crash"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_aviator.jpg", path: "/Aveiter/" },
+  road: { key: "road", title: "Chicken Road 2", sub: "Street Dash", groups: ["hot", "popular", "crash"], status: "HOT", statusCls: "is-live", img: "/assets/games/kom_chicken_road_2.jpg", path: "/Chekn-road/" },
+  keno: { key: "keno", title: "Fast Keno", sub: "Instant Draw", groups: ["hot", "popular", "keno"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_keno_fast.jpg", path: "/Keno-fast/" },
+  buffalo: { key: "buffalo", title: "Buffalo Gold Canyon", sub: "Young Buffalo Slot", groups: ["hot", "popular"], status: "NEW", statusCls: "is-new", img: "/assets/games/p09.jpg", path: "/Buffalo/" },
+  jetx: { key: "jetx", title: "Jet-X", sub: "Supersonic Crash", groups: ["hot", "crash"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_jetx.jpg", path: "/Jet-x/" },
+  avia: { key: "avia", title: "Avia Masters", sub: "Flight Crash", groups: ["popular", "crash"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_aviamaster.jpg", path: "/Avia-master/" },
+  luckychicken: { key: "luckychicken", title: "Lucky Chicken", sub: "Step Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_chicken_1796306603275.jpg", path: "/Lucky-Chicken-/" },
+  roastedchicken: { key: "roastedchicken", title: "Roasted Chicken", sub: "Hot Grill", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/assets/games/p18.jpg", path: "/Rosted-cheken/" },
+  classickeno: { key: "classickeno", title: "Classic Keno", sub: "20/80 Draw", groups: ["hot", "keno"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_keno_1796306602757.jpg", path: "/Classic-Keno/" },
   roulette: { key: "roulette", title: "Roulette", sub: "European Wheel", groups: ["hot", "popular"], status: "LIVE", statusCls: "is-live", img: "", path: "/Roulette/" },
   plinko: { key: "plinko", title: "Plinko", sub: "Peg Drop", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Plinkok/" },
-  megablock: { key: "megablock", title: "Mega Block", sub: "Tower Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Mega-block/" },
-  slot: { key: "slot", title: "777 Slot", sub: "Multi Hot 777", groups: ["hot", "popular"], status: "LIVE", statusCls: "is-live", img: "", path: "/Slot-777-/" }
+  megablock: { key: "megablock", title: "Mega Block", sub: "Tower Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/assets/games/p22.jpg", path: "/Mega-block/" },
+  slot: { key: "slot", title: "777 Slot", sub: "Multi Hot 777", groups: ["hot", "popular"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_slot777.jpg", path: "/Slot-777-/" }
 };
 const LIVE_GAMES_LIST = Object.values(GAME_ROUTES);
 const getGameUrl = key => GAME_ORIGIN + (GAME_ROUTES[key] || GAME_ROUTES.aviator).path;
 
+const GAME_NAME_ALIASES = {
+  kenofast: 'keno',
+  youngbuffalo: 'buffalo',
+  buffalogold: 'buffalo',
+  chickenroad: 'road',
+  chickenroad2: 'road',
+  jetx: 'jetx',
+  aviamaster: 'avia',
+  aviamasters: 'avia',
+  slot777: 'slot',
+  classickeno: 'classickeno',
+  luckychicken: 'luckychicken',
+  roastedchicken: 'roastedchicken',
+  megablock: 'megablock'
+};
+
 function getGameArtHtml(routeKey, displayName, cat = '') {
-  let g = routeKey && GAME_ROUTES[routeKey];
+  const rkNorm = String(routeKey || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  let g = (routeKey && GAME_ROUTES[routeKey]) || (rkNorm && GAME_ROUTES[GAME_NAME_ALIASES[rkNorm]]);
   if (!g && displayName) {
     const low = String(displayName).toLowerCase();
-    g = LIVE_GAMES_LIST.find(x => x.title.toLowerCase() === low || low.includes(x.title.toLowerCase()));
+    const dnNorm = low.replace(/[^a-z0-9]/g, '');
+    g = GAME_ROUTES[GAME_NAME_ALIASES[dnNorm]] || LIVE_GAMES_LIST.find(x => x.title.toLowerCase() === low || low.includes(x.title.toLowerCase()));
   }
   if (g && g.img) {
-    return `<img src="${escHtml(g.img)}" alt="${escHtml(g.title)}" loading="lazy">`;
+    return `<img src="${escHtml(g.img)}" alt="${escHtml(g.title)}" referrerpolicy="no-referrer">`;
   }
   return Art.renderGameSvgArt(g?.key || routeKey || displayName, g?.title || displayName, g?.sub || cat);
 }
@@ -1597,10 +1618,21 @@ async function launchGameEngine(key, title) {
 function requestCloseGameViewport() {
   const modal = document.getElementById('modalConfirmExit');
   const desc = document.getElementById('exitGameConfirmDesc');
+  const thumb = document.getElementById('exitGameThumb');
+  const titleEl = document.getElementById('exitGameTitle');
+  const info = (currentLoadedGame && GAME_ROUTES[currentLoadedGame]) || {};
+  if (titleEl) {
+    titleEl.textContent = info.title || 'Donkey Bet';
+  }
+  if (thumb) {
+    thumb.innerHTML = currentLoadedGame
+      ? getGameArtHtml(currentLoadedGame, info.title || 'Game', info.sub || '')
+      : Art.icon('door', 24);
+  }
   if (desc) {
     desc.textContent = isGameRoundActive
       ? 'A round is currently active. Exiting now returns you to the lobby while any open round awaits resumption.'
-      : 'Do you want to leave this game and return to the lobby?';
+      : 'Return to the Donkey Bet lobby? Your wallet balance stays synced.';
   }
   if (modal) modal.style.display = 'flex';
   else closeGameViewport();
@@ -1947,32 +1979,30 @@ function renderDailyShowcase() {
 }
 
 // ========================================================
-// CATEGORIZED GAME SECTIONS (EQUAL 1:1 LIVE & COMING SOON)
+// CATEGORIZED GAME SECTIONS (UNIFIED EQUAL 1:1 LOBBY)
 // ========================================================
 const COMING_SOON_GAMES = [
-  { id: 'fruty-wild', title: 'Fruty Wild', cat: 'Video Slot' },
-  { id: '7-fruits-rush', title: '7 & Fruits Rush', cat: 'Fruit Slot' },
-  { id: 'safari-simba', title: 'Safari Simba', cat: 'Adventure Slot' },
-  { id: 'juicy-fruits', title: 'Juicy Fruits', cat: 'Hold & Spin' },
-  { id: 'crown-coins', title: 'Crown Coins', cat: 'Royal Slot' },
-  { id: 'multi-hot-fruity', title: 'Multi Hot Fruity', cat: 'Classic Fruit' },
-  { id: 'enkutatash', title: 'Enkutatash', cat: 'Ethiopian Slot' },
-  { id: 'foxy-hot-20', title: 'Foxy Hot 20', cat: '20 Lines Slot' },
-  { id: 'mother-clucker', title: 'Mother Clucker', cat: 'Arcade Slot' },
-  { id: 'gates-of-olympus', title: 'Gates of Olympus', cat: 'Multiplier Slot' },
-  { id: 'weyala', title: 'Weyala', cat: 'Ethiopian Arcade' },
-  { id: 'gates-of-abyssinia', title: 'Gates of Abyssinia', cat: 'Ethiopian Legend' },
-  { id: 'rabbit-road', title: 'Rabbit Road', cat: 'Step Crash' },
-  { id: '999x', title: '999x', cat: 'Instant Crash' },
-  { id: 'rocket', title: 'Rocket', cat: 'Crash Game' },
-  { id: 'fish-road', title: 'Fish Road', cat: 'Arcade Road' },
-  { id: 'chicken-roast-pro', title: 'Chicken Roast Pro', cat: 'Crash & Arcade' },
-  { id: 'dice-original', title: 'Dice Original', cat: 'Instant Dice' },
-  { id: 'chicken-vs-zombies', title: 'Chicken vs Zombies', cat: 'Action Crash' },
-  { id: 'chicken-road-race', title: 'Chicken Road Race', cat: 'Racing Crash' },
-  { id: 'mega-block-pro', title: 'Mega Block Pro', cat: 'Tower Crash' },
-  { id: 'penalty-nations-cup', title: 'Penalty Nations Cup', cat: 'Arcade Cup' },
-  { id: 'cricket-road', title: 'Cricket Road', cat: 'Instant Road' }
+  { id: 'fruty-wild', title: 'Fruty Wild', cat: 'Video Slot', groups: ['popular'], img: '/assets/games/p01.jpg' },
+  { id: '7-fruits-rush', title: '7 & Fruits Rush', cat: 'Fruit Slot', groups: ['hot', 'popular'], img: '/assets/games/p02.jpg' },
+  { id: 'safari-simba', title: 'Safari Simba', cat: 'Adventure Slot', groups: ['popular'], img: '/assets/games/p03.jpg' },
+  { id: 'juicy-fruits', title: 'Juicy Fruits', cat: 'Hold & Spin', groups: ['popular'], img: '/assets/games/p04.jpg' },
+  { id: 'crown-coins', title: 'Crown Coins', cat: 'Royal Slot', groups: ['hot', 'popular'], img: '/assets/games/p05.jpg' },
+  { id: 'multi-hot-fruity', title: 'Multi Hot Fruity', cat: 'Classic Fruit', groups: ['hot', 'popular'], img: '/assets/games/p06.jpg' },
+  { id: 'enkutatash', title: 'Enkutatash', cat: 'Ethiopian Slot', groups: ['hot', 'popular'], img: '/assets/games/p07.jpg' },
+  { id: 'foxy-hot-20', title: 'Foxy Hot 20', cat: '20 Lines Slot', groups: ['hot', 'popular'], img: '/assets/games/p08.jpg' },
+  { id: 'mother-clucker', title: 'Mother Clucker', cat: 'Arcade Slot', groups: ['popular'], img: '/assets/games/p10.jpg' },
+  { id: 'gates-of-olympus', title: 'Gates of Olympus', cat: 'Multiplier Slot', groups: ['hot', 'popular'], img: '/assets/games/p11.jpg' },
+  { id: 'weyala', title: 'Weyala', cat: 'Ethiopian Arcade', groups: ['hot', 'popular'], img: '/assets/games/p12.jpg' },
+  { id: 'gates-of-abyssinia', title: 'Gates of Abyssinia', cat: 'Ethiopian Legend', groups: ['hot', 'popular'], img: '/assets/games/p13.jpg' },
+  { id: 'rabbit-road', title: 'Rabbit Road', cat: 'Step Crash', groups: ['popular', 'crash'], img: '/assets/games/p14.jpg' },
+  { id: '999x', title: '999x', cat: 'Instant Crash', groups: ['hot', 'crash'], img: '/assets/games/p15.jpg' },
+  { id: 'rocket', title: 'Rocket', cat: 'Crash Game', groups: ['crash'], img: '/assets/games/p16.jpg' },
+  { id: 'fish-road', title: 'Fish Road', cat: 'Arcade Road', groups: ['popular', 'crash'], img: '/assets/games/p17.jpg' },
+  { id: 'dice-original', title: 'Dice Original', cat: 'Instant Dice', groups: ['popular'], img: '/assets/games/p19.jpg' },
+  { id: 'chicken-vs-zombies', title: 'Chicken vs Zombies', cat: 'Action Crash', groups: ['hot', 'crash'], img: '/assets/games/p20.jpg' },
+  { id: 'chicken-road-race', title: 'Chicken Road Race', cat: 'Racing Crash', groups: ['popular', 'crash'], img: '/assets/games/p21.jpg' },
+  { id: 'penalty-nations-cup', title: 'Penalty Nations Cup', cat: 'Arcade Cup', groups: ['popular'], img: '/assets/games/p23.jpg' },
+  { id: 'cricket-road', title: 'Cricket Road', cat: 'Instant Road', groups: ['crash'], img: '/assets/games/p24.jpg' }
 ];
 
 let comingSoonNotifySet = new Set();
@@ -1998,15 +2028,13 @@ function buildLiveCardHtml(g) {
 }
 
 function buildSoonCardHtml(g) {
-  const notified = comingSoonNotifySet.has(g.id);
+  const artHtml = g.img
+    ? `<img src="${escHtml(g.img)}" alt="${escHtml(g.title)}" referrerpolicy="no-referrer">`
+    : Art.renderGameSvgArt(g.id, g.title, g.cat);
   return `
     <div class="game-tile-card" onclick="openComingSoonPreview('${escHtml(g.id)}')">
       <div class="game-tile-art">
-        ${Art.renderGameSvgArt(g.id, g.title, g.cat)}
-        <span class="game-tile-badge is-soon">SOON</span>
-        <button type="button" class="soon-bell-btn ${notified ? 'notified' : ''}" onclick="event.stopPropagation(); toggleComingSoonNotify('${escHtml(g.id)}')" aria-label="Notify me about ${escHtml(g.title)}">
-          ${Art.icon('bell', 12)}
-        </button>
+        ${artHtml}
       </div>
       <div class="game-tile-title">${escHtml(g.title)}</div>
       <div class="game-tile-sub">${escHtml(g.cat)}</div>
@@ -2028,36 +2056,35 @@ function renderLobbySections() {
   const matchLive = g => !q || g.title.toLowerCase().includes(q) || g.sub.toLowerCase().includes(q);
   const matchSoon = g => !q || g.title.toLowerCase().includes(q) || g.cat.toLowerCase().includes(q);
 
+  const collectGroup = (groupId) => {
+    const live = LIVE_GAMES_LIST.filter(g => g.groups.includes(groupId) && matchLive(g))
+      .map(g => ({ kind: 'live', item: g }));
+    const merged = COMING_SOON_GAMES.filter(g => Array.isArray(g.groups) && g.groups.includes(groupId) && matchSoon(g))
+      .map(g => ({ kind: 'soon', item: g }));
+    return [...live, ...merged];
+  };
+
   const defs = [
-    { id: 'hot', title: 'Hot', icon: 'flame', items: LIVE_GAMES_LIST.filter(g => g.groups.includes('hot') && matchLive(g)), type: 'live' },
-    { id: 'popular', title: 'Popular', icon: 'trophy', items: LIVE_GAMES_LIST.filter(g => g.groups.includes('popular') && matchLive(g)), type: 'live' },
-    { id: 'keno', title: 'Keno', icon: 'keno', items: LIVE_GAMES_LIST.filter(g => g.groups.includes('keno') && matchLive(g)), type: 'live' },
-    { id: 'crash', title: 'Crash Games', icon: 'rocket', items: LIVE_GAMES_LIST.filter(g => g.groups.includes('crash') && matchLive(g)), type: 'live' },
-    { id: 'soon', title: 'Coming Soon · 23 Releases', icon: 'sparkles', items: COMING_SOON_GAMES.filter(matchSoon), type: 'soon' }
+    { id: 'hot', title: 'Hot', icon: 'flame', items: collectGroup('hot') },
+    { id: 'popular', title: 'Popular', icon: 'trophy', items: collectGroup('popular') },
+    { id: 'keno', title: 'Keno', icon: 'keno', items: collectGroup('keno') },
+    { id: 'crash', title: 'Crash Games', icon: 'rocket', items: collectGroup('crash') }
   ];
 
-  // If searching, show unified Live + Coming Soon matching grid immediately
+  // Unified search grid combining all games seamlessly
   if (q) {
-    const liveMatches = LIVE_GAMES_LIST.filter(matchLive);
-    const soonMatches = COMING_SOON_GAMES.filter(matchSoon);
-    if (!liveMatches.length && !soonMatches.length) {
+    const liveMatches = LIVE_GAMES_LIST.filter(matchLive).map(g => ({ kind: 'live', item: g }));
+    const mergedMatches = COMING_SOON_GAMES.filter(matchSoon).map(g => ({ kind: 'soon', item: g }));
+    const allMatches = [...liveMatches, ...mergedMatches];
+    if (!allMatches.length) {
       mount.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:26px 12px;font-size:12.5px;">No games found matching "${escHtml(q)}"</div>`;
       return;
     }
-    let html = '';
-    if (liveMatches.length) {
-      html += `<section class="shelf-section">
-        <div class="section-header-title"><div class="sec-left">${Art.icon('flame', 16)}<span>Live Matches (${liveMatches.length})</span></div></div>
-        <div class="games-grid-equal">${liveMatches.map(buildLiveCardHtml).join('')}</div>
-      </section>`;
-    }
-    if (soonMatches.length) {
-      html += `<section class="shelf-section">
-        <div class="section-header-title"><div class="sec-left">${Art.icon('sparkles', 16)}<span>Upcoming Matches (${soonMatches.length})</span></div></div>
-        <div class="games-grid-equal">${soonMatches.map(buildSoonCardHtml).join('')}</div>
-      </section>`;
-    }
-    mount.innerHTML = html;
+    const cardsHtml = allMatches.map(e => e.kind === 'live' ? buildLiveCardHtml(e.item) : buildSoonCardHtml(e.item)).join('');
+    mount.innerHTML = `<section class="shelf-section">
+      <div class="section-header-title"><div class="sec-left">${Art.icon('search', 16)}<span>Games (${allMatches.length})</span></div></div>
+      <div class="games-grid-equal">${cardsHtml}</div>
+    </section>`;
     return;
   }
 
@@ -2067,9 +2094,7 @@ function renderLobbySections() {
 
   mount.innerHTML = activeDefs.map(sec => {
     const forceGrid = currentLobbyCategory !== 'lobby' || expandedSections.has(sec.id);
-    const cardsHtml = sec.type === 'live'
-      ? sec.items.map(buildLiveCardHtml).join('')
-      : sec.items.map(buildSoonCardHtml).join('');
+    const cardsHtml = sec.items.map(e => e.kind === 'live' ? buildLiveCardHtml(e.item) : buildSoonCardHtml(e.item)).join('');
     return `
       <section class="shelf-section" aria-label="${escHtml(sec.title)}">
         <div class="section-header-title">
@@ -2130,7 +2155,7 @@ function syncPreviewNotifyButton() {
   const on = comingSoonNotifySet.has(activePreviewSoonGame.id);
   btn.innerHTML = on
     ? `${Art.icon('bellOff', 16)} Reminder Enabled (Tap to Remove)`
-    : `${Art.icon('bell', 16)} Notify Me on Launch`;
+    : `${Art.icon('bell', 16)} Notify Me When Live`;
 }
 
 function openComingSoonPreview(id) {
@@ -2141,8 +2166,12 @@ function openComingSoonPreview(id) {
   const title = document.getElementById('csPreviewTitle');
   const cat = document.getElementById('csPreviewCat');
   if (title) title.textContent = g.title;
-  if (cat) cat.textContent = `${g.cat} · Coming Soon`;
-  if (thumb) thumb.innerHTML = Art.renderGameSvgArt(g.id, g.title, g.cat);
+  if (cat) cat.textContent = `${g.cat} · New Release`;
+  if (thumb) {
+    thumb.innerHTML = g.img
+      ? `<img src="${escHtml(g.img)}" alt="${escHtml(g.title)}" style="width:100%;height:100%;object-fit:cover;display:block;" referrerpolicy="no-referrer">`
+      : Art.renderGameSvgArt(g.id, g.title, g.cat);
+  }
   syncPreviewNotifyButton();
   openModal('modalComingSoonPreview');
 }
