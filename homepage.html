@@ -771,7 +771,7 @@
     <div class="bottom-sheet-card" onclick="event.stopPropagation()">
       <h3 style="font-family:'Bricolage Grotesque',sans-serif;font-size:18px;font-weight:800;margin-bottom:6px;">Connect Game Server</h3>
       <p style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;text-align:center;">Enter your live Donkey Bet Node.js server URL to connect games and wallet.</p>
-      <input type="url" id="serverUrlInput" class="verify-input-field" placeholder="https://donkey-bet.onrender.com" style="margin-bottom:10px;">
+      <input type="url" id="serverUrlInput" class="verify-input-field" placeholder="https://donkey-bet.app.aletcloud.com" style="margin-bottom:10px;">
       <button type="button" class="btn-emerald-huge" style="width:100%;" onclick="saveRemoteServerUrl()">Connect Server</button>
     </div>
   </div>
@@ -967,7 +967,7 @@ const Art = window.DonkiyArt || {
   });
 })();
 
-const DEFAULT_REMOTE_SERVER = "https://donkey-bet.onrender.com";
+const DEFAULT_REMOTE_SERVER = "https://donkey-bet.app.aletcloud.com";
 function validateBackendUrl(raw) {
   if (!raw || typeof raw !== 'string') return '';
   try {
@@ -1513,7 +1513,7 @@ const GAME_ROUTES = {
   jetx: { key: "jetx", title: "Jet-X", sub: "Supersonic Crash", groups: ["hot", "crash"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_jetx.jpg", path: "/Jet-x/" },
   avia: { key: "avia", title: "Avia Masters", sub: "Flight Crash", groups: ["popular", "crash"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_aviamaster.jpg", path: "/Avia-master/" },
   luckychicken: { key: "luckychicken", title: "Lucky Chicken", sub: "Step Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_chicken_1796306603275.jpg", path: "/Lucky-Chicken-/" },
-  roastedchicken: { key: "roastedchicken", title: "Roasted Chicken", sub: "Hot Grill", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/assets/games/p18.jpg", path: "/Rosted-cheken/" },
+  roastedchicken: { key: "roastedchicken", title: "Roasted Chicken", sub: "Hot Grill", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/assets/aistudio/Screenshot_20261206_144314_Plus_1__e015cd7f.jpg", path: "/Rosted-cheken/" },
   classickeno: { key: "classickeno", title: "Classic Keno", sub: "20/80 Draw", groups: ["hot", "keno"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_keno_1796306602757.jpg", path: "/Classic-Keno/" },
   roulette: { key: "roulette", title: "Roulette", sub: "European Wheel", groups: ["hot", "popular"], status: "LIVE", statusCls: "is-live", img: "", path: "/Roulette/" },
   plinko: { key: "plinko", title: "Plinko", sub: "Peg Drop", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Plinkok/" },
@@ -1982,6 +1982,11 @@ function renderDailyShowcase() {
 // CATEGORIZED GAME SECTIONS (UNIFIED EQUAL 1:1 LOBBY)
 // ========================================================
 const COMING_SOON_GAMES = [
+  { id: 'habesha-fortune-5', title: 'Habesha Fortune 5', cat: '5x Multiplier', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144314_Plus_2__bc3d07a4.jpg' },
+  { id: 'aztec-gems', title: 'Aztec Gems', cat: 'Gem Slot', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_4__798e75fa.jpg' },
+  { id: 'gold-gold-gold', title: 'Gold Gold Gold', cat: 'Gold Slot', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_3__9d5a4d71.jpg' },
+  { id: 'kiron-keno', title: 'Kiron Keno', cat: 'Virtual Keno', groups: ['hot', 'keno'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_1__f8d6be59.jpg' },
+  { id: 'multi-hot-keno', title: 'Multi Hot Keno', cat: 'Hot Draw', groups: ['hot', 'keno'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_2__d135d399.jpg' },
   { id: 'fruty-wild', title: 'Fruty Wild', cat: 'Video Slot', groups: ['popular'], img: '/assets/games/p01.jpg' },
   { id: '7-fruits-rush', title: '7 & Fruits Rush', cat: 'Fruit Slot', groups: ['hot', 'popular'], img: '/assets/games/p02.jpg' },
   { id: 'safari-simba', title: 'Safari Simba', cat: 'Adventure Slot', groups: ['popular'], img: '/assets/games/p03.jpg' },
@@ -1989,7 +1994,7 @@ const COMING_SOON_GAMES = [
   { id: 'crown-coins', title: 'Crown Coins', cat: 'Royal Slot', groups: ['hot', 'popular'], img: '/assets/games/p05.jpg' },
   { id: 'multi-hot-fruity', title: 'Multi Hot Fruity', cat: 'Classic Fruit', groups: ['hot', 'popular'], img: '/assets/games/p06.jpg' },
   { id: 'enkutatash', title: 'Enkutatash', cat: 'Ethiopian Slot', groups: ['hot', 'popular'], img: '/assets/games/p07.jpg' },
-  { id: 'foxy-hot-20', title: 'Foxy Hot 20', cat: '20 Lines Slot', groups: ['hot', 'popular'], img: '/assets/games/p08.jpg' },
+  { id: 'foxy-hot-20', title: 'Foxy Hot 20', cat: '20 Lines Slot', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144314_Plus_3__2709334c.jpg' },
   { id: 'mother-clucker', title: 'Mother Clucker', cat: 'Arcade Slot', groups: ['popular'], img: '/assets/games/p10.jpg' },
   { id: 'gates-of-olympus', title: 'Gates of Olympus', cat: 'Multiplier Slot', groups: ['hot', 'popular'], img: '/assets/games/p11.jpg' },
   { id: 'weyala', title: 'Weyala', cat: 'Ethiopian Arcade', groups: ['hot', 'popular'], img: '/assets/games/p12.jpg' },
@@ -2093,7 +2098,6 @@ function renderLobbySections() {
     : defs.filter(d => d.id === currentLobbyCategory);
 
   mount.innerHTML = activeDefs.map(sec => {
-    const forceGrid = currentLobbyCategory !== 'lobby' || expandedSections.has(sec.id);
     const cardsHtml = sec.items.map(e => e.kind === 'live' ? buildLiveCardHtml(e.item) : buildSoonCardHtml(e.item)).join('');
     return `
       <section class="shelf-section" aria-label="${escHtml(sec.title)}">
@@ -2103,13 +2107,8 @@ function renderLobbySections() {
             <span>${escHtml(sec.title)}</span>
             <span class="sec-count-badge">(${sec.items.length})</span>
           </div>
-          ${currentLobbyCategory === 'lobby' ? `
-            <button type="button" class="btn-view-all ${forceGrid ? 'active' : ''}" onclick="toggleSectionExpand('${escHtml(sec.id)}')">
-              <span>${forceGrid ? 'Collapse' : 'View All'}</span>
-              ${Art.icon(forceGrid ? 'chevronDown' : 'chevronRight', 13)}
-            </button>` : ''}
         </div>
-        <div class="${forceGrid ? 'games-grid-equal' : 'games-row-shelf'}">
+        <div class="games-grid-equal">
           ${cardsHtml}
         </div>
       </section>`;
