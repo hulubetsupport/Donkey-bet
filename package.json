@@ -3,6 +3,9 @@
   "version": "4.0.0",
   "description": "Production Casino Server for Donkey Bet",
   "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",

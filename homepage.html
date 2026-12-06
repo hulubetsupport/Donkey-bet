@@ -131,6 +131,9 @@
           <button type="button" class="lobby-tab-chip active" data-cat="lobby" onclick="filterLobbyCategory('lobby', this)">
             <span data-icon="home" data-size="14"></span> Lobby
           </button>
+          <button type="button" class="lobby-tab-chip" data-cat="fav" onclick="filterLobbyCategory('fav', this)">
+            <span data-icon="star" data-size="14"></span> Favorites <span id="favTabCount" style="font-size:10px;opacity:0.85;"></span>
+          </button>
           <button type="button" class="lobby-tab-chip" data-cat="hot" onclick="filterLobbyCategory('hot', this)">
             <span data-icon="flame" data-size="14"></span> Hot
           </button>
@@ -728,24 +731,28 @@
     </div>
   </div>
 
-  <!-- GAME LAUNCH PREVIEW BOTTOM SHEET -->
-  <div class="modal-overlay" id="modalComingSoonPreview" onclick="closeModal('modalComingSoonPreview')">
-    <div class="bottom-sheet-card" onclick="event.stopPropagation()" style="max-width:420px;align-items:stretch;">
+  <!-- COMING SOON 5-DAY COUNTDOWN MODAL -->
+  <div class="modal-overlay is-centered" id="modalComingSoonPreview" onclick="closeModal('modalComingSoonPreview')">
+    <div class="bottom-sheet-card exit-confirm-dialog" onclick="event.stopPropagation()" style="max-width:400px;align-items:stretch;text-align:left;">
       <button type="button" class="sheet-close-x" style="background:none;border:none;" onclick="closeModal('modalComingSoonPreview')" aria-label="Close">✕</button>
       <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;">
-        <div id="csPreviewThumb" style="width:76px;height:76px;border-radius:var(--radius-xs);overflow:hidden;border:1px solid var(--border-strong);flex-shrink:0;background:#101420;"></div>
+        <div id="csPreviewThumb" style="width:74px;height:74px;border-radius:var(--radius-xs);overflow:hidden;border:1px solid var(--border-strong);flex-shrink:0;background:#101420;"></div>
         <div style="min-width:0;flex:1;">
-          <span style="color:var(--amber-primary);font-size:10px;font-weight:800;letter-spacing:0.06em;">DONKEY BET ARCADE</span>
-          <h3 id="csPreviewTitle" style="font-family:'Bricolage Grotesque',sans-serif;font-size:19px;font-weight:800;margin:2px 0;">Fruty Wild</h3>
-          <div id="csPreviewCat" style="font-size:11.5px;color:var(--text-muted);">Video Slot · New Release</div>
+          <span class="cs-status-pill">COMING SOON</span>
+          <h3 id="csPreviewTitle" style="font-family:'Bricolage Grotesque',sans-serif;font-size:19px;font-weight:800;margin:4px 0 2px;">Habesha Fortune 5</h3>
+          <div id="csPreviewCat" style="font-size:11.5px;color:var(--text-muted);">5x Multiplier · Launching Soon</div>
         </div>
       </div>
-      <p style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:14px;">
-        Full-screen Telegram Mini App edition on Donkey Bet with server-verified RNG, instant ETB settlement, and live Big Win leaderboard tracking.
-      </p>
-      <button type="button" class="btn-emerald-huge" id="btnNotifySoonGame" onclick="toggleComingSoonNotifyFromModal()">
-        <span data-icon="bell" data-size="16"></span> Notify Me When Live
-      </button>
+      <div class="cs-countdown-wrap">
+        <div class="cs-countdown-label">Official Launch Countdown</div>
+        <div class="cs-countdown-grid" id="csCountdownGrid">
+          <div class="cs-cd-box"><span class="cs-cd-num" id="cdDays">05</span><span class="cs-cd-lbl">Days</span></div>
+          <div class="cs-cd-box"><span class="cs-cd-num" id="cdHours">00</span><span class="cs-cd-lbl">Hours</span></div>
+          <div class="cs-cd-box"><span class="cs-cd-num" id="cdMins">00</span><span class="cs-cd-lbl">Min</span></div>
+          <div class="cs-cd-box"><span class="cs-cd-num" id="cdSecs">00</span><span class="cs-cd-lbl">Sec</span></div>
+        </div>
+      </div>
+      <button type="button" class="btn-dark-huge" style="width:100%;" onclick="closeModal('modalComingSoonPreview')">Back to Lobby</button>
     </div>
   </div>
 
@@ -1514,7 +1521,7 @@ const GAME_ROUTES = {
   avia: { key: "avia", title: "Avia Masters", sub: "Flight Crash", groups: ["popular", "crash"], status: "LIVE", statusCls: "is-live", img: "/assets/games/kom_aviamaster.jpg", path: "/Avia-master/" },
   luckychicken: { key: "luckychicken", title: "Lucky Chicken", sub: "Step Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_chicken_1796306603275.jpg", path: "/Lucky-Chicken-/" },
   roastedchicken: { key: "roastedchicken", title: "Roasted Chicken", sub: "Hot Grill", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/assets/aistudio/Screenshot_20261206_144314_Plus_1__e015cd7f.jpg", path: "/Rosted-cheken/" },
-  classickeno: { key: "classickeno", title: "Classic Keno", sub: "20/80 Draw", groups: ["hot", "keno"], status: "NEW", statusCls: "is-new", img: "/src/assets/images/donkiy_game_keno_1796306602757.jpg", path: "/Classic-Keno/" },
+  classickeno: { key: "classickeno", title: "Classic Keno", sub: "20/80 Draw", groups: ["hot", "keno"], status: "NEW", statusCls: "is-new", img: "/assets/aistudio/Screenshot_20261206_144213_Plus_1__f8d6be59.jpg", path: "/Classic-Keno/" },
   roulette: { key: "roulette", title: "Roulette", sub: "European Wheel", groups: ["hot", "popular"], status: "LIVE", statusCls: "is-live", img: "", path: "/Roulette/" },
   plinko: { key: "plinko", title: "Plinko", sub: "Peg Drop", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "", path: "/Plinkok/" },
   megablock: { key: "megablock", title: "Mega Block", sub: "Tower Crash", groups: ["popular", "crash"], status: "NEW", statusCls: "is-new", img: "/assets/games/p22.jpg", path: "/Mega-block/" },
@@ -1792,7 +1799,15 @@ const openWithdrawDrawer = () => {
 };
 
 const openModal = id => { haptic('light'); const el = document.getElementById(id); if (el) el.style.display = 'flex'; };
-const closeModal = id => { haptic('light'); const el = document.getElementById(id); if (el) el.style.display = 'none'; };
+const closeModal = id => {
+  haptic('light');
+  const el = document.getElementById(id);
+  if (el) el.style.display = 'none';
+  if (id === 'modalComingSoonPreview' && typeof comingSoonCdTimer !== 'undefined' && comingSoonCdTimer) {
+    clearInterval(comingSoonCdTimer);
+    comingSoonCdTimer = null;
+  }
+};
 const openSupportModal = () => openModal('modalSupport');
 const openPromoModal = () => navigateToTab('promotions');
 
@@ -1985,7 +2000,6 @@ const COMING_SOON_GAMES = [
   { id: 'habesha-fortune-5', title: 'Habesha Fortune 5', cat: '5x Multiplier', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144314_Plus_2__bc3d07a4.jpg' },
   { id: 'aztec-gems', title: 'Aztec Gems', cat: 'Gem Slot', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_4__798e75fa.jpg' },
   { id: 'gold-gold-gold', title: 'Gold Gold Gold', cat: 'Gold Slot', groups: ['hot', 'popular'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_3__9d5a4d71.jpg' },
-  { id: 'kiron-keno', title: 'Kiron Keno', cat: 'Virtual Keno', groups: ['hot', 'keno'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_1__f8d6be59.jpg' },
   { id: 'multi-hot-keno', title: 'Multi Hot Keno', cat: 'Hot Draw', groups: ['hot', 'keno'], img: '/assets/aistudio/Screenshot_20261206_144213_Plus_2__d135d399.jpg' },
   { id: 'fruty-wild', title: 'Fruty Wild', cat: 'Video Slot', groups: ['popular'], img: '/assets/games/p01.jpg' },
   { id: '7-fruits-rush', title: '7 & Fruits Rush', cat: 'Fruit Slot', groups: ['hot', 'popular'], img: '/assets/games/p02.jpg' },
@@ -2010,15 +2024,41 @@ const COMING_SOON_GAMES = [
   { id: 'cricket-road', title: 'Cricket Road', cat: 'Instant Road', groups: ['crash'], img: '/assets/games/p24.jpg' }
 ];
 
-let comingSoonNotifySet = new Set();
+let favoriteGamesSet = new Set();
 try {
-  const saved = JSON.parse(localStorage.getItem('donkiybet_notify_games') || '[]');
-  if (Array.isArray(saved)) comingSoonNotifySet = new Set(saved);
+  const savedFavs = JSON.parse(localStorage.getItem('donkeybet_fav_games') || '[]');
+  if (Array.isArray(savedFavs)) favoriteGamesSet = new Set(savedFavs.map(String));
 } catch (_) {}
 
 let currentLobbyCategory = 'lobby';
-const expandedSections = new Set();
-let activePreviewSoonGame = null;
+let comingSoonCdTimer = null;
+
+function syncFavTabCount() {
+  const el = document.getElementById('favTabCount');
+  if (el) el.textContent = favoriteGamesSet.size > 0 ? `(${favoriteGamesSet.size})` : '';
+}
+
+function toggleFavoriteGame(id, title) {
+  haptic('medium');
+  const key = String(id || '');
+  if (!key) return;
+  if (favoriteGamesSet.has(key)) {
+    favoriteGamesSet.delete(key);
+    toast(`Removed ${title || 'game'} from Favorites`, 'info');
+  } else {
+    favoriteGamesSet.add(key);
+    toast(`Added ${title || 'game'} to Favorites`, 'success');
+  }
+  try { localStorage.setItem('donkeybet_fav_games', JSON.stringify([...favoriteGamesSet])); } catch (_) {}
+  syncFavTabCount();
+  renderLobbySections();
+}
+
+function buildFavStarBtn(id, title) {
+  const isFav = favoriteGamesSet.has(id);
+  const label = isFav ? `Remove ${title} from favorites` : `Add ${title} to favorites`;
+  return `<button type="button" class="game-fav-btn ${isFav ? 'is-fav' : ''}" onclick="event.stopPropagation();toggleFavoriteGame('${escHtml(id)}','${escHtml(title)}')" aria-label="${escHtml(label)}" aria-pressed="${isFav ? 'true' : 'false'}">${Art.icon(isFav ? 'starFilled' : 'star', 13)}</button>`;
+}
 
 function buildLiveCardHtml(g) {
   return `
@@ -2026,6 +2066,7 @@ function buildLiveCardHtml(g) {
       <div class="game-tile-art">
         ${getGameArtHtml(g.key, g.title, g.sub)}
         <span class="game-tile-badge ${escHtml(g.statusCls)}">${escHtml(g.status)}</span>
+        ${buildFavStarBtn(g.key, g.title)}
       </div>
       <div class="game-tile-title">${escHtml(g.title)}</div>
       <div class="game-tile-sub">${escHtml(g.sub)}</div>
@@ -2040,22 +2081,25 @@ function buildSoonCardHtml(g) {
     <div class="game-tile-card" onclick="openComingSoonPreview('${escHtml(g.id)}')">
       <div class="game-tile-art">
         ${artHtml}
+        ${buildFavStarBtn(g.id, g.title)}
       </div>
       <div class="game-tile-title">${escHtml(g.title)}</div>
       <div class="game-tile-sub">${escHtml(g.cat)}</div>
     </div>`;
 }
 
-function toggleSectionExpand(secId) {
-  haptic('light');
-  if (expandedSections.has(secId)) expandedSections.delete(secId);
-  else expandedSections.add(secId);
-  renderLobbySections();
+function getAllFavoriteEntries(matchLive, matchSoon) {
+  const liveFavs = LIVE_GAMES_LIST.filter(g => favoriteGamesSet.has(g.key) && matchLive(g))
+    .map(g => ({ kind: 'live', item: g }));
+  const soonFavs = COMING_SOON_GAMES.filter(g => favoriteGamesSet.has(g.id) && matchSoon(g))
+    .map(g => ({ kind: 'soon', item: g }));
+  return [...liveFavs, ...soonFavs];
 }
 
 function renderLobbySections() {
   const mount = document.getElementById('lobbySectionsContainer');
   if (!mount) return;
+  syncFavTabCount();
   const q = (document.getElementById('gameSearchInput')?.value || '').toLowerCase().trim();
 
   const matchLive = g => !q || g.title.toLowerCase().includes(q) || g.sub.toLowerCase().includes(q);
@@ -2069,14 +2113,6 @@ function renderLobbySections() {
     return [...live, ...merged];
   };
 
-  const defs = [
-    { id: 'hot', title: 'Hot', icon: 'flame', items: collectGroup('hot') },
-    { id: 'popular', title: 'Popular', icon: 'trophy', items: collectGroup('popular') },
-    { id: 'keno', title: 'Keno', icon: 'keno', items: collectGroup('keno') },
-    { id: 'crash', title: 'Crash Games', icon: 'rocket', items: collectGroup('crash') }
-  ];
-
-  // Unified search grid combining all games seamlessly
   if (q) {
     const liveMatches = LIVE_GAMES_LIST.filter(matchLive).map(g => ({ kind: 'live', item: g }));
     const mergedMatches = COMING_SOON_GAMES.filter(matchSoon).map(g => ({ kind: 'soon', item: g }));
@@ -2092,6 +2128,34 @@ function renderLobbySections() {
     </section>`;
     return;
   }
+
+  const favEntries = getAllFavoriteEntries(() => true, () => true);
+
+  if (currentLobbyCategory === 'fav') {
+    if (!favEntries.length) {
+      mount.innerHTML = `<div class="fav-empty-state">
+        <div style="color:var(--amber-primary);">${Art.icon('star', 28)}</div>
+        <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:16px;font-weight:800;">No Favorite Games Yet</div>
+        <div style="font-size:12px;color:var(--text-muted);max-width:260px;">Tap the star icon on any game card to save it to your personal Favorites list.</div>
+        <button type="button" class="btn-emerald-huge" style="margin-top:6px;padding:10px 22px;width:auto;" onclick="filterLobbyCategory('lobby', document.querySelector('#lobbyCategoryBar [data-cat=lobby]'))">Browse Lobby</button>
+      </div>`;
+      return;
+    }
+    const cardsHtml = favEntries.map(e => e.kind === 'live' ? buildLiveCardHtml(e.item) : buildSoonCardHtml(e.item)).join('');
+    mount.innerHTML = `<section class="shelf-section" aria-label="Favorites">
+      <div class="section-header-title"><div class="sec-left">${Art.icon('starFilled', 16)}<span>Favorites</span><span class="sec-count-badge">(${favEntries.length})</span></div></div>
+      <div class="games-grid-equal">${cardsHtml}</div>
+    </section>`;
+    return;
+  }
+
+  const defs = [
+    ...(currentLobbyCategory === 'lobby' && favEntries.length ? [{ id: 'fav', title: 'Favorites', icon: 'starFilled', items: favEntries }] : []),
+    { id: 'hot', title: 'Hot', icon: 'flame', items: collectGroup('hot') },
+    { id: 'popular', title: 'Popular', icon: 'trophy', items: collectGroup('popular') },
+    { id: 'keno', title: 'Keno', icon: 'keno', items: collectGroup('keno') },
+    { id: 'crash', title: 'Crash Games', icon: 'rocket', items: collectGroup('crash') }
+  ];
 
   const activeDefs = currentLobbyCategory === 'lobby'
     ? defs
@@ -2132,52 +2196,53 @@ document.getElementById('gameSearchInput')?.addEventListener('input', () => {
   renderLobbySections();
 });
 
-function toggleComingSoonNotify(id) {
-  const g = COMING_SOON_GAMES.find(x => x.id === id);
-  if (!g) return;
-  haptic('medium');
-  if (comingSoonNotifySet.has(id)) {
-    comingSoonNotifySet.delete(id);
-    toast(`Removed launch reminder for ${g.title}`, 'info');
-  } else {
-    comingSoonNotifySet.add(id);
-    toast(`${g.title} launch reminder enabled!`, 'info');
+function getComingSoonTargetMs() {
+  const FIVE_DAYS_MS = 5 * 86400000;
+  try {
+    const raw = Number(localStorage.getItem('donkeybet_cs_launch_ts') || 0);
+    if (Number.isFinite(raw) && raw > Date.now() + 60000) return raw;
+    const next = Date.now() + FIVE_DAYS_MS;
+    localStorage.setItem('donkeybet_cs_launch_ts', String(next));
+    return next;
+  } catch (_) {
+    return Date.now() + FIVE_DAYS_MS;
   }
-  try { localStorage.setItem('donkiybet_notify_games', JSON.stringify([...comingSoonNotifySet])); } catch (_) {}
-  renderLobbySections();
-  if (activePreviewSoonGame && activePreviewSoonGame.id === id) syncPreviewNotifyButton();
 }
 
-function syncPreviewNotifyButton() {
-  const btn = document.getElementById('btnNotifySoonGame');
-  if (!btn || !activePreviewSoonGame) return;
-  const on = comingSoonNotifySet.has(activePreviewSoonGame.id);
-  btn.innerHTML = on
-    ? `${Art.icon('bellOff', 16)} Reminder Enabled (Tap to Remove)`
-    : `${Art.icon('bell', 16)} Notify Me When Live`;
+function paintComingSoonCountdown(targetMs) {
+  const rem = Math.max(0, targetMs - Date.now());
+  const d = Math.floor(rem / 86400000);
+  const h = Math.floor((rem % 86400000) / 3600000);
+  const m = Math.floor((rem % 3600000) / 60000);
+  const s = Math.floor((rem % 60000) / 1000);
+  const elD = document.getElementById('cdDays');
+  const elH = document.getElementById('cdHours');
+  const elM = document.getElementById('cdMins');
+  const elS = document.getElementById('cdSecs');
+  if (elD) elD.textContent = String(d).padStart(2, '0');
+  if (elH) elH.textContent = String(h).padStart(2, '0');
+  if (elM) elM.textContent = String(m).padStart(2, '0');
+  if (elS) elS.textContent = String(s).padStart(2, '0');
 }
 
 function openComingSoonPreview(id) {
   const g = COMING_SOON_GAMES.find(x => x.id === id);
   if (!g) return;
-  activePreviewSoonGame = g;
   const thumb = document.getElementById('csPreviewThumb');
   const title = document.getElementById('csPreviewTitle');
   const cat = document.getElementById('csPreviewCat');
   if (title) title.textContent = g.title;
-  if (cat) cat.textContent = `${g.cat} · New Release`;
+  if (cat) cat.textContent = `${g.cat} · Coming Soon`;
   if (thumb) {
     thumb.innerHTML = g.img
       ? `<img src="${escHtml(g.img)}" alt="${escHtml(g.title)}" style="width:100%;height:100%;object-fit:cover;display:block;" referrerpolicy="no-referrer">`
       : Art.renderGameSvgArt(g.id, g.title, g.cat);
   }
-  syncPreviewNotifyButton();
+  const targetMs = getComingSoonTargetMs();
+  paintComingSoonCountdown(targetMs);
+  if (comingSoonCdTimer) clearInterval(comingSoonCdTimer);
+  comingSoonCdTimer = setInterval(() => paintComingSoonCountdown(targetMs), 1000);
   openModal('modalComingSoonPreview');
-}
-
-function toggleComingSoonNotifyFromModal() {
-  if (!activePreviewSoonGame) return;
-  toggleComingSoonNotify(activePreviewSoonGame.id);
 }
 
 // ========================================================
