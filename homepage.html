@@ -521,7 +521,7 @@
       <div class="invite-hero-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <span style="color:var(--amber-primary);font-size:10.5px;font-weight:800;letter-spacing:0.08em;">TELEGRAM REFERRAL PROGRAM</span>
-          <button type="button" onclick="openInvitePromoModal()" style="background:rgba(245,180,39,0.16);border:1px solid rgba(245,180,39,0.42);color:var(--amber-bright);font-size:10.5px;font-weight:800;padding:4px 10px;border-radius:var(--radius-xs);cursor:pointer;" id="invitePromoChipBtn">30 ብር · 1st Dep</button>
+          <span style="background:rgba(245,180,39,0.16);border:1px solid rgba(245,180,39,0.42);color:var(--amber-bright);font-size:10.5px;font-weight:800;padding:4px 10px;border-radius:var(--radius-xs);" id="invitePromoChipBtn">30 ብር · 1st Dep</span>
         </div>
 
         <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:23px;font-weight:800;color:#fff;line-height:1.2;" id="inviteHeadlineTxt">Share &amp; Earn Br 30.</div>
@@ -561,12 +561,12 @@
         </div>
 
         <div class="community-hub-list">
-          <button type="button" class="community-row-card" onclick="openCommunityUrl('https://t.me/DonkiyBetOfficial')">
+          <button type="button" class="community-row-card" onclick="openCommunityUrl('https://t.me/DonkeyBetofficial')">
             <div class="community-ico-box" style="color:var(--amber-primary);border-color:rgba(245,180,39,0.35);">
               <span data-icon="megaphone" data-size="19"></span>
             </div>
             <div style="flex:1;min-width:0;">
-              <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:14px;font-weight:800;">@DonkiyBetOfficial</div>
+              <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:14px;font-weight:800;">@DonkeyBetofficial</div>
               <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Winners · Cashout Alerts · Promo Drops</div>
             </div>
             <span class="community-action-tag">Join ↗</span>
@@ -700,7 +700,7 @@
 
       <div style="background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:11px 13px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--text-muted);">
         <a href="mailto:support@donkiybet.com" style="color:var(--text-muted);text-decoration:none;display:inline-flex;align-items:center;gap:5px;"><span data-icon="mail" data-size="13" style="color:var(--cyan-accent);"></span>support@donkiybet.com</a>
-        <a href="https://t.me/DonkiyBetOfficial" target="_blank" rel="noopener" style="color:var(--amber-bright);font-weight:800;text-decoration:none;display:inline-flex;align-items:center;gap:5px;"><span data-icon="telegram" data-size="13"></span>@DonkiyBetOfficial</a>
+        <a href="https://t.me/DonkeyBetofficial" target="_blank" rel="noopener" style="color:var(--amber-bright);font-weight:800;text-decoration:none;display:inline-flex;align-items:center;gap:5px;"><span data-icon="telegram" data-size="13"></span>@DonkeyBetofficial</a>
       </div>
     </div>
   </div>
@@ -818,36 +818,6 @@
     </div>
   </div>
 
-  <!-- INVITATION PROMO MODAL -->
-  <div class="modal-overlay" id="modalInvitePromo" style="align-items:center;z-index:340;" onclick="closeInvitePromoModal(false)">
-    <div class="invite-promo-card" onclick="event.stopPropagation()">
-      <button type="button" class="invite-promo-close" aria-label="Close invite promo" onclick="closeInvitePromoModal(false)">✕</button>
-      <div class="invite-promo-body">
-        <div style="font-size:10.5px;font-weight:800;letter-spacing:0.08em;color:var(--amber-primary);text-transform:uppercase;">Donkey Bet Referral Bonus</div>
-        <div style="font-size:20px;font-weight:800;color:#f8fafc;">ይጋብዙና ያግኙ</div>
-        <div style="font-size:38px;font-weight:900;color:var(--amber-bright);line-height:1.05;" id="invitePromoAmtTxt">30 ብር</div>
-        <div style="font-size:11px;color:#cbd5e1;font-weight:600;margin-bottom:6px;">ለእያንዳንዱ ጓደኛ (በመጀመሪያ ተቀማጭ)</div>
-        <div style="font-size:17px;font-weight:800;line-height:1.35;color:#ffffff;">ጓደኛዎን ይጋብዙ፣<br><span id="invitePromoSubAmtTxt">30</span> ብር ጉርሻ ያግኙ!</div>
-        <div style="margin:10px 0 6px;position:relative;width:150px;height:118px;display:flex;align-items:center;justify-content:center;">
-          <svg viewBox="0 0 160 130" width="144" height="114" aria-hidden="true">
-            <ellipse cx="80" cy="70" rx="68" ry="42" fill="none" stroke="rgba(245,180,39,0.28)" stroke-width="1.2"/>
-            <rect x="38" y="54" width="84" height="58" rx="8" fill="#d97706" stroke="#92400e" stroke-width="2"/>
-            <rect x="34" y="42" width="92" height="22" rx="6" fill="#f5b427" stroke="#b45309" stroke-width="2"/>
-            <rect x="70" y="42" width="20" height="70" rx="2" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>
-            <path d="M80 42 C66 20 44 26 52 42 Z" fill="#fef08a" stroke="#ca8a04" stroke-width="1.5"/>
-            <path d="M80 42 C94 20 116 26 108 42 Z" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>
-            <circle cx="80" cy="42" r="7" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.5"/>
-          </svg>
-        </div>
-        <div style="font-size:10.5px;color:#cbd5e1;font-weight:600;">የመጀመሪያ የውጭ ገንዘብ ገቢ ሲያደርግ ብቻ</div>
-      </div>
-      <button type="button" class="invite-promo-cta" id="btnInvitePromoDirectCta" onclick="triggerDirectInviteFromModal()">
-        <span>ጓደኛ በTelegram ይጋብዙ</span>
-        <span aria-hidden="true">↗</span>
-      </button>
-    </div>
-  </div>
-
   <!-- REQUIRED OFFICIAL CHANNEL JOIN MODAL (REDESIGNED CENTERED CARD) -->
   <div class="modal-overlay" id="modalFirstOpenCards" style="align-items:center;padding:16px;z-index:355;">
     <div class="ch-join-card" onclick="event.stopPropagation()">
@@ -858,7 +828,7 @@
         <div style="min-width:0;flex:1;">
           <div style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:var(--amber-primary);text-transform:uppercase;">Official Channel Access</div>
           <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:18px;font-weight:800;color:#fff;line-height:1.2;margin-top:2px;">Donkey Bet Community</div>
-          <div style="font-size:11.5px;color:var(--jade-accent);font-weight:700;">@DonkiyBetOfficial</div>
+          <div style="font-size:11.5px;color:var(--jade-accent);font-weight:700;">@DonkeyBetofficial</div>
         </div>
       </div>
 
@@ -884,7 +854,7 @@
       <div style="display:flex;flex-direction:column;gap:8px;">
         <button type="button" class="ch-join-cta" id="btnChJoinChannel" onclick="handleRequiredChannelJoinClick()">
           <span data-icon="telegram" data-size="17"></span>
-          <span>Join @DonkiyBetOfficial</span>
+          <span>Join @DonkeyBetofficial</span>
         </button>
 
         <button type="button" class="ch-confirm-btn" id="btnChContinueApp" onclick="confirmRequiredChannelJoin()" style="opacity:0.5;cursor:not-allowed;" disabled>
@@ -914,12 +884,12 @@
         </a>
         <button type="button" class="btn-dark-huge" style="min-height:32px;padding:4px 10px;font-size:11px;" onclick="copyText('support@donkiybet.com')">Copy</button>
       </div>
-      <button type="button" style="background:var(--bg-deep);padding:12px;border-radius:var(--radius-sm);width:100%;display:flex;justify-content:space-between;align-items:center;cursor:pointer;border:1px solid var(--border-subtle);color:#fff;text-align:left;" onclick="window.open('https://t.me/DonkiyBetOfficial','_blank')">
+      <button type="button" style="background:var(--bg-deep);padding:12px;border-radius:var(--radius-sm);width:100%;display:flex;justify-content:space-between;align-items:center;cursor:pointer;border:1px solid var(--border-subtle);color:#fff;text-align:left;" onclick="window.open('https://t.me/DonkeyBetofficial','_blank')">
         <div style="display:flex;align-items:center;gap:10px;">
           <span data-icon="megaphone" data-size="20" style="color:var(--jade-accent);"></span>
           <div><b>Community Channel</b><div style="font-size:10px;color:var(--text-muted);">Official Updates &amp; Promos</div></div>
         </div>
-        <span style="color:var(--jade-accent);font-weight:800;">@DonkiyBetOfficial</span>
+        <span style="color:var(--jade-accent);font-weight:800;">@DonkeyBetofficial</span>
       </button>
     </div>
   </div>
@@ -1848,36 +1818,7 @@ function openTermsPage(sectionId = '') {
 
 const openLuckyWheelModal = () => { refreshBonusStatus(); openModal('modalLuckyWheel'); };
 
-let startupInviteFlowPending = false;
 let requiredChannelClicked = false;
-const openInvitePromoModal = (isStartup = false) => {
-  startupInviteFlowPending = Boolean(isStartup);
-  try { sessionStorage.setItem('donkiybet_invite_promo_seen', '1'); } catch (_) {}
-  openModal('modalInvitePromo');
-};
-function closeInvitePromoModal() {
-  const shouldShowChannel = startupInviteFlowPending;
-  startupInviteFlowPending = false;
-  closeModal('modalInvitePromo');
-  if (shouldShowChannel) {
-    requiredChannelClicked = false;
-    const contBtn = document.getElementById('btnChContinueApp');
-    if (contBtn) {
-      contBtn.disabled = true;
-      contBtn.style.opacity = '0.5';
-      contBtn.style.cursor = 'not-allowed';
-    }
-    openModal('modalFirstOpenCards');
-    return;
-  }
-  if (!currentLoadedGame && currentActiveTab !== 'casino') {
-    navigateToTab('casino');
-  }
-}
-function triggerDirectInviteFromModal() {
-  closeInvitePromoModal();
-  shareInviteLink();
-}
 function handleRequiredChannelJoinClick() {
   requiredChannelClicked = true;
   const contBtn = document.getElementById('btnChContinueApp');
@@ -1887,13 +1828,13 @@ function handleRequiredChannelJoinClick() {
     contBtn.style.cursor = 'pointer';
     contBtn.style.color = 'var(--amber-bright)';
   }
-  const url = 'https://t.me/DonkiyBetOfficial';
+  const url = 'https://t.me/DonkeyBetofficial';
   if (tg?.openTelegramLink) tg.openTelegramLink(url);
   else window.open(url, '_blank');
 }
 function confirmRequiredChannelJoin() {
   if (!requiredChannelClicked) {
-    toast('Please join @DonkiyBetOfficial first', 'info');
+    toast('Please join @DonkeyBetofficial first', 'info');
     return;
   }
   try { localStorage.setItem('donkiybet_channel_joined_v1', '1'); } catch (_) {}
@@ -2661,16 +2602,12 @@ async function refreshBonusStatus(force = false) {
   const invSub = document.getElementById('inviteSubTxt');
   const invCnt = document.getElementById('inviteCountTxt');
   const invPer = document.getElementById('invitePerFriendTxt');
-  const promoAmtEl = document.getElementById('invitePromoAmtTxt');
-  const promoSubAmtEl = document.getElementById('invitePromoSubAmtTxt');
   const promoChipEl = document.getElementById('invitePromoChipBtn');
   const promoInvTitle = document.getElementById('promoInviteTitle');
   if (invHead) invHead.innerText = `Share & Earn Br ${rb}.`;
   if (invSub) invSub.innerText = `Earn ${rb} Birr bonus when your invited friend joins via Telegram and completes their first approved deposit (paid once per friend).`;
   if (invCnt) invCnt.innerText = String(d.referralCount || 0);
   if (invPer) invPer.innerText = `${rb} Br`;
-  if (promoAmtEl) promoAmtEl.innerText = `${rb} ብር`;
-  if (promoSubAmtEl) promoSubAmtEl.innerText = String(rb);
   if (promoChipEl) promoChipEl.innerText = `${rb} ብር · 1st Dep`;
   if (promoInvTitle) promoInvTitle.innerText = `Invite Friends & Earn ${rb} Br Each`;
   const sp = document.getElementById('shareTelegramInviteTxt');
@@ -2791,9 +2728,9 @@ function shareInviteLink() {
   const link = getDirectMiniAppInviteLink();
   const rb = Number(bonusStatusCache?.referralBonus ?? 30);
   const promoText =
-    `Donkey Bet ተመልሷል! ሁላችሁንም በቦነስ ሊያንበሸብሽ መጥቷል!\n` +
-    `15 ETB የእንኳን ደህና መጡ ቦነስ፣ +50% የመጀመሪያ ተቀማጭ Cashback፣ Daily Lucky Spin እና በAviator፣ JetX፣ Fast Keno ይጫወቱ!\n` +
-    `በዚህ ሊንክ ሲገቡ እና የመጀመሪያ ተቀማጭ ሲያደርጉ +${rb} ETB የመጋበዣ ቦነስ ያስገኛሉ`;
+    `🔥 Donkey Bet VIP — አዲስ የድል ዘመን!\n` +
+    `🎁 በተቀላቀሉበት ቅጽበት 15 ETB ነፃ የመጀመሪያ ቦነስ + በ1ኛ ተቀማጭ +50% Cashback እና ዕለታዊ ነፃ Lucky Spin!\n` +
+    `⚡ Aviator፣ Jet-X፣ Chicken Road 2 እና Fast Keno ከፈጣን ክፍያ ጋር — በዚህ ልዩ ሊንክ ይግቡና +${rb} ETB የግብዣ ሽልማት ያግኙ!`;
   const fullMsg = `${promoText}\n${link}`;
   const shareUrl = `https://t.me/share/url?text=${encodeURIComponent(fullMsg)}`;
   if (tg?.openTelegramLink) {
@@ -2814,7 +2751,14 @@ function maybeShowFirstOpenCards() {
     const qs = new URLSearchParams(window.location.search);
     if (qs.get('skipOnboarding') === '1') return;
     if (localStorage.getItem('donkiybet_channel_joined_v1') === '1') return;
-    openInvitePromoModal(true);
+    requiredChannelClicked = false;
+    const contBtn = document.getElementById('btnChContinueApp');
+    if (contBtn) {
+      contBtn.disabled = true;
+      contBtn.style.opacity = '0.5';
+      contBtn.style.cursor = 'not-allowed';
+    }
+    openModal('modalFirstOpenCards');
   } catch (_) {}
 }
 

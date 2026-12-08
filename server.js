@@ -38,6 +38,7 @@ const { normalizePeriod, periodCutoffMs, parseAdminRange, buildBestWinsPeriods, 
 const { registerBroadcastRoutes } = require('./lib/broadcast');
 const { extractPaymentRef } = require('./lib/payment-ref');
 const { FIRST_DEPOSIT_REQUIRED_MSG, ADMIN_NO_FIRST_DEP_MSG, attachFirstDepositInfo, checkUserFirstDeposit } = require('./lib/withdrawal-guard');
+const { buildPgPoolConfig } = require('./lib/db-config');
 
 const ENV = process.env;
 const HAS_DB = Boolean(ENV.DATABASE_URL);
@@ -75,11 +76,7 @@ app.use((err, _req, res, next) => {
 app.use(express.urlencoded({ extended: false }));
 
 const pool = HAS_DB
-  ? new Pool({
-      connectionString: ENV.DATABASE_URL.replace(/[?&]channel_binding=require/, ''),
-      ssl: { rejectUnauthorized: false },
-      max: 20, idleTimeoutMillis: 30000, connectionTimeoutMillis: 8000, statement_timeout: 15000
-    })
+  ? new Pool(buildPgPoolConfig(ENV))
   : createMockPool();
 if (HAS_DB) pool.on('error', e => console.error('pg idle client error:', e.message));
 
@@ -2607,7 +2604,21 @@ async function shutdown() {
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
 process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
 const PORT = ENV.PORT || 3000;
-ensureSchema()
+async function waitForDbReady(retries = 5) {
+  if (!HAS_DB) return;
+  for (let i = 1; i <= retries; i++) {
+    try {
+      await pool.query('SELECT 1');
+      return;
+    } catch (e) {
+      console.warn(`DB connect attempt ${i}/${retries} failed:`, e.message);
+      if (i < retries) await new Promise(r => setTimeout(r, Math.min(4000, i * 1000)));
+    }
+  }
+}
+
+waitForDbReady()
+  .then(() => ensureSchema())
   .then(closeLegacyRounds)
   .then(loadSettings)
   .then(refreshVaultCache)
