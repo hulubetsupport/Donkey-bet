@@ -2,7 +2,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const math = require('../lib/game-math');
-const { computeBetProgress, computeSettlementOdds } = require('../lib/bonus-engine');
+const { computeBetProgress } = require('../lib/bonus-engine');
 
 /**
  * Shared server-authoritative step-by-step interactive game engine
@@ -57,14 +57,13 @@ function createStepGameModule(ctx, shared, opts) {
         wagerRequirementLeft: user.wager_requirement_left,
         totalDeposited: user.total_deposited,
         firstDepositCompleted: user.first_deposit_completed,
-        depositOddsLeft: user.deposit_odds_left,
-        wager,
-        oddDelta: 0
+        depositWagerLeft: user.deposit_odds_left,
+        wager
       });
       await c.query(
         `UPDATE users SET balance=$1,total_wagered=total_wagered+$2,
          bonus_balance=$3,wager_requirement_left=$4,deposit_odds_left=$5,last_active_at=NOW() WHERE user_id=$6`,
-        [newBal, wager, prog.newBonusBalance, prog.newWagerRequirementLeft, prog.newDepositOddsLeft, uid]
+        [newBal, wager, prog.newBonusBalance, prog.newWagerRequirementLeft, prog.newDepositWagerLeft, uid]
       );
       await c.query(
         `INSERT INTO universal_bets (bet_id,game_name,user_id,username,bet_amount,rng_roll,tier_applied,multiplier,payout,house_profit,status,game_data,flight_start)
@@ -114,15 +113,7 @@ function createStepGameModule(ctx, shared, opts) {
       const alive = gd.u < (gd.S[step - 1] ?? 0);
       if (!alive) {
         await c.query(`UPDATE universal_bets SET status='LOST',multiplier=0,payout=0,house_profit=$1,game_data=$2 WHERE bet_id=$3`, [wager, JSON.stringify({ ...gd, step }), betId]);
-        const uRow = await lockUser(c, uid);
-        const nextOddsLeft = computeSettlementOdds({
-          totalDeposited: uRow.total_deposited,
-          firstDepositCompleted: uRow.first_deposit_completed,
-          depositOddsLeft: uRow.deposit_odds_left,
-          oddDelta: 1
-        });
-        await c.query('UPDATE users SET deposit_odds_left=$1 WHERE user_id=$2', [nextOddsLeft, uid]);
-        return { vd, body: { state: 'HIT', step, payout: 0, newBalance: num(uRow.balance) } };
+        return { vd, body: { state: 'HIT', step, payout: 0, newBalance: await shared.balanceOf(c, uid) } };
       }
       if (step >= m.length) {
         const payout = Math.min(r2(wager * m[step - 1]), CONFIG.MAX_PAYOUT);

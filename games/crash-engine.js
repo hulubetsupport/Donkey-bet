@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const math = require('../lib/game-math');
 const { createRoomState } = require('../lib/crash-room');
-const { computeBetProgress, computeSettlementOdds } = require('../lib/bonus-engine');
+const { computeBetProgress } = require('../lib/bonus-engine');
 
 /**
  * Real-time Socket.IO + DB-backed Multiplayer Crash Engine for Aviator & JetX.
@@ -84,19 +84,13 @@ function createCrashEngine(ctx) {
 
         const wager = num(cur.rows[0].bet_amount);
         const payout = Math.min(r2(b.payout), CONFIG.MAX_PAYOUT);
-        const uRes = await c.query('SELECT balance,telegram_username,total_deposited,first_deposit_completed,deposit_odds_left FROM users WHERE user_id=$1 FOR UPDATE', [b.userId]);
+        const uRes = await c.query('SELECT balance,telegram_username FROM users WHERE user_id=$1 FOR UPDATE', [b.userId]);
         if (!uRes.rows.length) return null;
 
         const uRow = uRes.rows[0];
         const before = num(uRow.balance);
         const after = r2(before + payout);
-        const nextOddsLeft = computeSettlementOdds({
-          totalDeposited: uRow.total_deposited,
-          firstDepositCompleted: uRow.first_deposit_completed,
-          depositOddsLeft: uRow.deposit_odds_left,
-          oddDelta: num(b.multiplier) >= 1.20 ? num(b.multiplier) : 0
-        });
-        await c.query('UPDATE users SET balance=$1,total_won=total_won+$2,deposit_odds_left=$3 WHERE user_id=$4', [after, payout, nextOddsLeft, b.userId]);
+        await c.query('UPDATE users SET balance=$1,total_won=total_won+$2 WHERE user_id=$3', [after, payout, b.userId]);
         await c.query(
           `UPDATE universal_bets SET status=$1,multiplier=$2,payout=$3,house_profit=$4 WHERE bet_id=$5`,
           ['WON', b.multiplier, payout, r2(wager - payout), b.betId]
@@ -125,26 +119,7 @@ function createCrashEngine(ctx) {
         `UPDATE universal_bets SET status='LOST',multiplier=0,payout=0,house_profit=bet_amount WHERE bet_id=ANY($1::text[]) AND status='IN_FLIGHT'`,
         [betIds]
       );
-      const lossCounts = new Map();
-      for (const b of crashedBets) {
-        if (b.userId) lossCounts.set(String(b.userId), (lossCounts.get(String(b.userId)) || 0) + 1);
-      }
-      if (lossCounts.size) {
-        await tx(async c => {
-          for (const [uid, cnt] of lossCounts) {
-            const uRow = (await c.query('SELECT total_deposited,first_deposit_completed,deposit_odds_left FROM users WHERE user_id=$1 FOR UPDATE', [uid])).rows[0];
-            if (!uRow) continue;
-            const nextOddsLeft = computeSettlementOdds({
-              totalDeposited: uRow.total_deposited,
-              firstDepositCompleted: uRow.first_deposit_completed,
-              depositOddsLeft: uRow.deposit_odds_left,
-              oddDelta: cnt
-            });
-            await c.query('UPDATE users SET deposit_odds_left=$1 WHERE user_id=$2', [nextOddsLeft, uid]);
-          }
-        });
-      }
-      const affectedUsers = [...lossCounts.keys()];
+      const affectedUsers = [...new Set(crashedBets.map(b => b.userId).filter(Boolean).map(String))];
       if (affectedUsers.length) {
         const r = await pool.query('SELECT user_id,balance FROM users WHERE user_id=ANY($1::text[])', [affectedUsers]).catch(() => null);
         if (r && r.rows) {
@@ -327,18 +302,34 @@ function createCrashEngine(ctx) {
         wagerRequirementLeft: user.wager_requirement_left,
         totalDeposited: user.total_deposited,
         firstDepositCompleted: user.first_deposit_completed,
-        depositOddsLeft: user.deposit_odds_left,
-        wager: total,
-        oddDelta: 0
+        depositWagerLeft: user.deposit_odds_left,
+        wager: total
       });
+      const totalBonusUsed = Math.max(0, r2(num(user.bonus_balance) - prog.newBonusBalance));
+      const totalWrUsed = Math.max(0, r2(num(user.wager_requirement_left) - prog.newWagerRequirementLeft));
+      const totalDepWagerUsed = Math.max(0, r2(num(user.deposit_odds_left) - prog.newDepositWagerLeft));
+
       await c.query(
         `UPDATE users SET balance=$1,total_wagered=total_wagered+$2,
          bonus_balance=$3,wager_requirement_left=$4,deposit_odds_left=$5,last_active_at=NOW() WHERE user_id=$6`,
-        [newBal, total, prog.newBonusBalance, prog.newWagerRequirementLeft, prog.newDepositOddsLeft, uid]
+        [newBal, total, prog.newBonusBalance, prog.newWagerRequirementLeft, prog.newDepositWagerLeft, uid]
       );
 
+      let remBonus = totalBonusUsed, remWr = totalWrUsed, remDep = totalDepWagerUsed;
+      const itemUsed = [];
       const ids = [];
-      for (const it of items) {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const isLast = i === items.length - 1;
+        const share = total > 0 ? it.wager / total : 0;
+        const bUsed = isLast ? remBonus : r2(totalBonusUsed * share);
+        const wUsed = isLast ? remWr : r2(totalWrUsed * share);
+        const dUsed = isLast ? remDep : r2(totalDepWagerUsed * share);
+        remBonus = r2(Math.max(0, remBonus - bUsed));
+        remWr = r2(Math.max(0, remWr - wUsed));
+        remDep = r2(Math.max(0, remDep - dUsed));
+        itemUsed.push({ bonusUsed: bUsed, wrUsed: wUsed, depWagerUsed: dUsed });
+
         const betId = newId('BET');
         ids.push(betId);
         await c.query(
@@ -356,14 +347,17 @@ function createCrashEngine(ctx) {
               crashPoint: activeCp,
               auto: it.auto,
               roundId: activeRoundId,
-              panelIndex: it.panelIndex
+              panelIndex: it.panelIndex,
+              bonusUsed: bUsed,
+              wrUsed: wUsed,
+              depWagerUsed: dUsed
             }),
             flightStartEst
           ]
         );
       }
       await audit(c, uid, 'BET_TAKEOFF', total, bal, newBal, activeRoundId);
-      return { ids, newBal, uname: user.telegram_username || req.tg.name };
+      return { ids, itemUsed, newBal, uname: user.telegram_username || req.tg.name };
     });
 
     if (mgr.room.roundId === activeRoundId && mgr.room.phase === 'WAITING') {
@@ -374,7 +368,10 @@ function createCrashEngine(ctx) {
           username: out.uname,
           panelIndex: it.panelIndex,
           wager: it.wager,
-          auto: it.auto
+          auto: it.auto,
+          bonusUsed: out.itemUsed[idx]?.bonusUsed || 0,
+          wrUsed: out.itemUsed[idx]?.wrUsed || 0,
+          depWagerUsed: out.itemUsed[idx]?.depWagerUsed || 0
         });
       });
     }
@@ -422,9 +419,12 @@ function createCrashEngine(ctx) {
       const user = await lockUser(c, uid);
       const before = num(user.balance);
       const after = r2(before + removed.wager);
+      const bonusRestore = num(removed.bonusUsed || 0);
+      const wrRestore = num(removed.wrUsed || 0);
+      const depRestore = num(removed.depWagerUsed || 0);
       await c.query(
-        `UPDATE users SET balance=balance+$1,total_wagered=GREATEST(0,total_wagered-$1) WHERE user_id=$2`,
-        [removed.wager, uid]
+        `UPDATE users SET balance=balance+$1,total_wagered=GREATEST(0,total_wagered-$1),bonus_balance=bonus_balance+$2,wager_requirement_left=wager_requirement_left+$3,deposit_odds_left=deposit_odds_left+$4 WHERE user_id=$5`,
+        [removed.wager, bonusRestore, wrRestore, depRestore, uid]
       );
       await c.query(`UPDATE universal_bets SET status='VOID',payout=$1 WHERE bet_id=$2`, [0, betId]);
       await audit(c, uid, 'BET_CANCEL', removed.wager, before, after, betId);
@@ -472,18 +472,12 @@ function createCrashEngine(ctx) {
       let out;
       try {
         out = await tx(async c => {
-          const cur = await c.query('SELECT balance,telegram_username,total_deposited,first_deposit_completed,deposit_odds_left FROM users WHERE user_id=$1 FOR UPDATE', [uid]);
+          const cur = await c.query('SELECT balance,telegram_username FROM users WHERE user_id=$1 FOR UPDATE', [uid]);
           const uRow = cur.rows[0];
           const before = num(uRow.balance);
           const payout = settled.bet.payout;
           const after = r2(before + payout);
-          const nextOddsLeft = computeSettlementOdds({
-            totalDeposited: uRow.total_deposited,
-            firstDepositCompleted: uRow.first_deposit_completed,
-            depositOddsLeft: uRow.deposit_odds_left,
-            oddDelta: num(settled.bet.multiplier) >= 1.20 ? num(settled.bet.multiplier) : 0
-          });
-          await c.query('UPDATE users SET balance=$1,total_won=total_won+$2,deposit_odds_left=$3 WHERE user_id=$4', [after, payout, nextOddsLeft, uid]);
+          await c.query('UPDATE users SET balance=$1,total_won=total_won+$2 WHERE user_id=$3', [after, payout, uid]);
           await c.query(
             `UPDATE universal_bets SET status=$1,multiplier=$2,payout=$3,house_profit=$4 WHERE bet_id=$5`,
             ['WON', settled.bet.multiplier, payout, r2(settled.bet.wager - payout), betId]

@@ -298,7 +298,7 @@
             <span data-icon="gift" data-size="19" style="color:var(--amber-primary);"></span>
             <div style="min-width:0;flex:1;">
               <div style="font-size:10.5px;font-weight:800;color:var(--amber-primary);letter-spacing:0.05em;" id="firstDepBannerTitle">FIRST DEPOSIT CASHBACK · +50% BONUS</div>
-              <div style="font-size:11px;color:#e2e8f0;line-height:1.38;" id="firstDepBannerDesc">Deposit <b>100+ ETB</b> on your 1st deposit &amp; get <b>+50% cashback bonus credit</b> (50x wager, playable only).</div>
+              <div style="font-size:11px;color:#e2e8f0;line-height:1.38;" id="firstDepBannerDesc">Deposit <b>100+ ETB</b> on your 1st deposit &amp; get <b>+50% cashback bonus credit</b> (100x wager, playable only).</div>
             </div>
           </div>
         </div>
@@ -359,10 +359,10 @@
         <div class="cashier-card">
           <div class="cashier-step-head">
             <span><b>02</b> · Cashout Amount</span>
-            <span>Min 100 ETB</span>
+            <span id="cashierWithdrawLimitsLabel">Min 100 · Max 50,000 ETB</span>
           </div>
 
-          <input type="number" id="withdrawAmountInput" class="dep-amount-input" placeholder="Amount (min 100 ETB)" min="100">
+          <input type="number" id="withdrawAmountInput" class="dep-amount-input" placeholder="Amount (min 100 ETB)" min="100" max="50000">
 
           <div class="preset-chips-row-4">
             <button type="button" class="preset-chip-btn" onclick="setWdPreset(100)">100</button>
@@ -1204,8 +1204,23 @@ function haptic(t = 'light') {
 }
 
 let currentBalance = null, bonusBal = 0, lockedBonusBal = 0, withdrawableBal = 0, wagerLeft = 0;
-let totalDepositedBal = 0, totalWageredBal = 0, depositOddReq = 5, depositOddsLeft = 0;
-let firstDepCompleted = false, firstDepBonusMin = 100, firstDepBonusPct = 50, wagerReqMult = 50, minDepositAmt = 100, isBalanceHidden = false;
+let totalDepositedBal = 0, totalWageredBal = 0, depositOddReq = 5, depositOddsLeft = 0, depositWagerMult = 5, depositWagerLeft = 0;
+let firstDepCompleted = false, firstDepBonusMin = 100, firstDepBonusPct = 50, wagerReqMult = 100, minDepositAmt = 100, minWthAmt = 100, maxWthAmt = 50000, isBalanceHidden = false;
+
+function syncCashierLimitLabels() {
+  const minLbl = document.getElementById('minDepositLabel');
+  const depInp = document.getElementById('depositAmountInput');
+  if (minLbl) minLbl.textContent = `Amount (min ${minDepositAmt} ETB)`;
+  if (depInp) depInp.min = String(minDepositAmt);
+  const wdLbl = document.getElementById('cashierWithdrawLimitsLabel');
+  const wdInp = document.getElementById('withdrawAmountInput');
+  if (wdLbl) wdLbl.textContent = `Min ${minWthAmt} · Max ${maxWthAmt.toLocaleString('en-US')} ETB`;
+  if (wdInp) {
+    wdInp.min = String(minWthAmt);
+    wdInp.max = String(maxWthAmt);
+    wdInp.placeholder = `Amount (${minWthAmt} - ${maxWthAmt.toLocaleString('en-US')} ETB)`;
+  }
+}
 
 function applyWalletSnapshot(d) {
   if (!d) return;
@@ -1214,18 +1229,24 @@ function applyWalletSnapshot(d) {
   if (d.wagerRequirementLeft != null) wagerLeft = Number(d.wagerRequirementLeft);
   if (d.totalDeposited != null) totalDepositedBal = Number(d.totalDeposited);
   if (d.totalWagered != null) totalWageredBal = Number(d.totalWagered);
-  if (d.depositOddReq != null) depositOddReq = Number(d.depositOddReq);
-  else if (d.depositWagerMult != null) depositOddReq = Number(d.depositWagerMult);
+  if (d.depositWagerMult != null) { depositWagerMult = Number(d.depositWagerMult); depositOddReq = depositWagerMult; }
+  else if (d.depositOddReq != null) { depositOddReq = Number(d.depositOddReq); depositWagerMult = depositOddReq; }
   if (d.lockedBonusBalance != null) lockedBonusBal = Number(d.lockedBonusBalance);
   else lockedBonusBal = wagerLeft > 0 ? Math.min(currentBalance ?? 0, bonusBal) : 0;
   if (d.withdrawableBalance != null) withdrawableBal = Number(d.withdrawableBalance);
   else withdrawableBal = Math.max(0, (currentBalance ?? 0) - lockedBonusBal);
   if (d.firstDepositCompleted != null) firstDepCompleted = String(d.firstDepositCompleted).toUpperCase() === 'YES';
-  if (d.depositOddsLeft != null) depositOddsLeft = Number(d.depositOddsLeft);
-  else if (d.depositWagerLeft != null) depositOddsLeft = Number(d.depositWagerLeft);
+  if (d.depositWagerLeft != null) { depositWagerLeft = Number(d.depositWagerLeft); depositOddsLeft = depositWagerLeft; }
+  else if (d.depositOddsLeft != null) { depositOddsLeft = Number(d.depositOddsLeft); depositWagerLeft = depositOddsLeft; }
   if (d.firstDepBonusMin != null) firstDepBonusMin = Number(d.firstDepBonusMin);
   if (d.firstDepBonusPct != null) firstDepBonusPct = Number(d.firstDepBonusPct);
   if (d.wagerReqMult != null) wagerReqMult = Number(d.wagerReqMult);
+  if (Number.isFinite(Number(d.minDep)) && Number(d.minDep) > 0) minDepositAmt = Number(d.minDep);
+  const rawMinWd = d.minWd ?? d.minWth;
+  const rawMaxWd = d.maxWd ?? d.maxWth;
+  if (Number.isFinite(Number(rawMinWd)) && Number(rawMinWd) > 0) minWthAmt = Number(rawMinWd);
+  if (Number.isFinite(Number(rawMaxWd)) && Number(rawMaxWd) > 0) maxWthAmt = Number(rawMaxWd);
+  syncCashierLimitLabels();
 }
 
 const _apiGetInflight = new Map();
@@ -1406,9 +1427,9 @@ function updateBalanceDisplay() {
     if (!hasDep) {
       wReqLabel.textContent = `${wagerReqMult}x Wager`;
       wWag.innerText = wagerLeft.toFixed(2) + ' ETB';
-    } else if (depositOddsLeft > 0) {
-      wReqLabel.textContent = `${depositOddReq}x Odds`;
-      wWag.innerText = depositOddsLeft.toFixed(2) + 'x';
+    } else if (depositWagerLeft > 0) {
+      wReqLabel.textContent = `${depositWagerMult}x Play`;
+      wWag.innerText = depositWagerLeft.toFixed(2) + ' ETB';
     } else if (locked > 0) {
       wReqLabel.textContent = 'Play Bonus';
       wWag.innerText = locked.toFixed(2) + ' ETB';
@@ -1422,19 +1443,21 @@ function updateBalanceDisplay() {
   if (wdInfo) {
     const termsMod = window.DonkiyTerms;
     const msgs = termsMod?.buildBilingualMessages({
-      wagerReqMult, depositOddReq, wagerLeft, depositOddsLeft
+      wagerReqMult, depositWagerMult, depositOddReq: depositWagerMult, wagerLeft, depositWagerLeft, depositOddsLeft: depositWagerLeft,
+      minDep: minDepositAmt, minWd: minWthAmt, maxWd: maxWthAmt
     });
+    const limText = `Limits: ${minWthAmt} – ${maxWthAmt.toLocaleString('en-US')} ETB`;
     if (!hasDep) {
       const infoTxt = wagerLeft > 0
-        ? (msgs?.wageringToast || `Bonus play requires ${wagerReqMult}x wagering (${wagerLeft.toFixed(2)} ETB left) & first deposit before withdrawing.`)
+        ? (msgs?.wageringToast || `Bonus withdrawal requires ${wagerReqMult}x wagering (${wagerLeft.toFixed(2)} ETB left) & 1st deposit.`)
         : (msgs?.firstDepositRequiredToast || 'First deposit required before withdrawal.');
       wdInfo.innerHTML = `${escHtml(infoTxt)}<div><button type="button" class="wd-info-details-btn" onclick="openTermsPage('${wagerLeft > 0 ? 'wagering' : 'first-deposit'}')">${Art.icon('info', 13)} ${escHtml(msgs?.seeMoreLabel || 'See more details · ዝርዝር ይመልከቱ')}</button></div>`;
-    } else if (depositOddsLeft > 0) {
-      wdInfo.innerHTML = `${escHtml(msgs?.depositOddsToast || `Play ${depositOddsLeft.toFixed(2)} more odds (${depositOddReq} odd rule) to unlock withdrawal.`)} <div style="margin-top:3px;color:var(--text-muted);">Real cashout balance: ${realAvail.toFixed(2)} ETB</div>`;
+    } else if (depositWagerLeft > 0) {
+      wdInfo.innerHTML = `${escHtml(msgs?.depositWagerToast || `After deposit, you must play ${depositWagerMult}x (${depositWagerLeft.toFixed(2)} ETB wager left) before withdrawing.`)} <div style="margin-top:3px;color:var(--text-muted);">Real cashout balance: ${realAvail.toFixed(2)} ETB · ${escHtml(limText)}</div><div><button type="button" class="wd-info-details-btn" onclick="openTermsPage('wagering')">${Art.icon('info', 13)} ${escHtml(msgs?.seeMoreLabel || 'See more details · ዝርዝር ይመልከቱ')}</button></div>`;
     } else {
       wdInfo.innerText = locked > 0
-        ? `Available real cashout: ${realAvail.toFixed(2)} ETB (play through ${locked.toFixed(2)} ETB remaining bonus credit first)`
-        : `Available real cashout: ${realAvail.toFixed(2)} ETB`;
+        ? `Available real cashout: ${realAvail.toFixed(2)} ETB · ${limText} (play through ${locked.toFixed(2)} ETB remaining bonus credit first)`
+        : `Available real cashout: ${realAvail.toFixed(2)} ETB · ${limText}`;
     }
   }
   updateDepositBonusPreview();
@@ -1788,11 +1811,13 @@ function renderTermsPageContent() {
   if (!mount || !termsMod) return;
   mount.innerHTML = termsMod.renderTermsHtml({
     wagerReqMult,
-    depositOddReq,
+    depositWagerMult,
+    depositOddReq: depositWagerMult,
     firstDepBonusMin,
     firstDepBonusPct,
     minDep: minDepositAmt,
-    minWd: 100
+    minWd: minWthAmt,
+    maxWd: maxWthAmt
   }, termsLangMode);
   const bBoth = document.getElementById('termsLangBoth');
   const bEn = document.getElementById('termsLangEn');
@@ -2351,9 +2376,10 @@ function setWdPreset(val) {
 function setWdMax() {
   haptic('light');
   const hasDep = totalDepositedBal > 0 || firstDepCompleted;
-  const maxAvail = (!hasDep || depositOddsLeft > 0)
+  const rawAvail = (!hasDep || depositWagerLeft > 0)
     ? 0
     : Math.max(0, (currentBalance || 0) - lockedBonusBal);
+  const maxAvail = Math.min(maxWthAmt, rawAvail);
   document.getElementById('withdrawAmountInput').value = Math.floor(maxAvail);
 }
 
@@ -2364,17 +2390,19 @@ async function submitWithdrawOrder() {
   const prov = document.getElementById('wdMethod').value;
 
   if (firstName.length < 2) return toast("Please write your First Name (min 2 letters)", 'warning');
-  if (!amount || amount < 100) return toast("Minimum cashout is 100 ETB", 'warning');
+  if (!amount || amount < minWthAmt) return toast(`Minimum cashout is ${minWthAmt} ETB`, 'warning');
+  if (amount > maxWthAmt) return toast(`Maximum cashout is ${maxWthAmt.toLocaleString('en-US')} ETB`, 'warning');
   if (!account) return toast("Account or Phone number required", 'warning');
   const hasDep = totalDepositedBal > 0 || firstDepCompleted;
   const termsMod = window.DonkiyTerms;
   const msgs = termsMod?.buildBilingualMessages({
-    wagerReqMult, depositOddReq, wagerLeft, depositOddsLeft
+    wagerReqMult, depositWagerMult, depositOddReq: depositWagerMult, wagerLeft, depositWagerLeft, depositOddsLeft: depositWagerLeft,
+    minDep: minDepositAmt, minWd: minWthAmt, maxWd: maxWthAmt
   });
   const seeMoreLabel = msgs?.seeMoreLabel || 'See more details · ዝርዝር ይመልከቱ';
   if (!hasDep && wagerLeft > 0) {
     return toast(
-      msgs?.wageringToast || `Bonus play requires ${wagerReqMult}x wagering (${wagerLeft.toFixed(2)} ETB left) & first deposit before withdrawing`,
+      msgs?.wageringToast || `Bonus withdrawal requires ${wagerReqMult}x wagering (${wagerLeft.toFixed(2)} ETB left) & 1st deposit`,
       'error',
       { actionLabel: seeMoreLabel, onAction: () => openTermsPage('wagering'), durationMs: 6500 }
     );
@@ -2386,9 +2414,9 @@ async function submitWithdrawOrder() {
       { actionLabel: seeMoreLabel, onAction: () => openTermsPage('first-deposit'), durationMs: 6500 }
     );
   }
-  if (hasDep && depositOddsLeft > 0) {
+  if (hasDep && depositWagerLeft > 0) {
     return toast(
-      msgs?.depositOddsToast || `Deposited funds require playing ${depositOddReq} odds (${depositOddsLeft.toFixed(2)} odds left) before withdrawing`,
+      msgs?.depositWagerToast || `After deposit, you must play ${depositWagerMult}x (${depositWagerLeft.toFixed(2)} ETB wager left) before withdrawing`,
       'error',
       { actionLabel: seeMoreLabel, onAction: () => openTermsPage('wagering'), durationMs: 6500 }
     );
@@ -2808,13 +2836,20 @@ async function bootApp() {
   }
   api('/api/public/config', { cacheTtlMs: 30000 }).then(cfg => {
     if (cfg?.success) {
-      if (Number.isFinite(Number(cfg.minDep)) && Number(cfg.minDep) > 0) {
-        minDepositAmt = Number(cfg.minDep);
-        const minLbl = document.getElementById('minDepositLabel');
-        const depInp = document.getElementById('depositAmountInput');
-        if (minLbl) minLbl.textContent = `Amount (min ${minDepositAmt} ETB)`;
-        if (depInp) depInp.min = String(minDepositAmt);
+      if (Number.isFinite(Number(cfg.minDep)) && Number(cfg.minDep) > 0) minDepositAmt = Number(cfg.minDep);
+      const rawMinWd = cfg.minWd ?? cfg.minWth;
+      const rawMaxWd = cfg.maxWd ?? cfg.maxWth;
+      if (Number.isFinite(Number(rawMinWd)) && Number(rawMinWd) > 0) minWthAmt = Number(rawMinWd);
+      if (Number.isFinite(Number(rawMaxWd)) && Number(rawMaxWd) > 0) maxWthAmt = Number(rawMaxWd);
+      if (Number.isFinite(Number(cfg.wagerReqMult)) && Number(cfg.wagerReqMult) > 0) wagerReqMult = Number(cfg.wagerReqMult);
+      if (Number.isFinite(Number(cfg.depositWagerMult)) && Number(cfg.depositWagerMult) > 0) {
+        depositWagerMult = Number(cfg.depositWagerMult);
+        depositOddReq = depositWagerMult;
       }
+      if (Number.isFinite(Number(cfg.firstDepBonusMin))) firstDepBonusMin = Number(cfg.firstDepBonusMin);
+      if (Number.isFinite(Number(cfg.firstDepBonusPct))) firstDepBonusPct = Number(cfg.firstDepBonusPct);
+      syncCashierLimitLabels();
+      updateDepositBonusPreview();
       applyDynamicPaymentAccounts(cfg.paymentAccounts, cfg.primaryAccounts);
       if (cfg.botUsername) {
         botUsername = cfg.botUsername;

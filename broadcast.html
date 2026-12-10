@@ -19,15 +19,16 @@
     h2{margin:0 0 10px;font-size:15.5px;font-weight:800;font-family:'Bricolage Grotesque','DM Sans',sans-serif;display:flex;align-items:center;gap:8px;letter-spacing:-.015em}
     code{font-family:'JetBrains Mono',monospace;background:var(--bg2);border:1px solid var(--bd);padding:2px 6px;border-radius:6px;font-size:12px}
     .dk-svg-ico{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;line-height:0}
-    .wrap{max-width:1040px;margin:0 auto;display:grid;gap:14px}
+    .wrap{max-width:1100px;margin:0 auto;display:grid;gap:14px}
     .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;box-shadow:0 6px 20px rgba(0,0,0,.22)}
-    label.k{display:block;color:var(--mu);font-size:12px;font-weight:700;margin:8px 0 4px}
+    label.k{display:block;color:var(--mu);font-size:12px;font-weight:700;margin:10px 0 4px}
     input,select,textarea{width:100%;background:var(--bg2);color:var(--tx);border:1px solid var(--bd2);border-radius:10px;padding:9px 11px;font:inherit;font-size:13.5px;outline:none}
     input:focus,select:focus,textarea:focus{border-color:var(--gold)}
-    .grid2{display:grid;gap:14px;grid-template-columns:1fr}
-    @media(min-width:760px){.grid2{grid-template-columns:1fr 1fr}}
+    .grid2{display:grid;gap:16px;grid-template-columns:1fr}
+    @media(min-width:800px){.grid2{grid-template-columns:1fr 1fr}}
     .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-    button.btn{border:0;border-radius:9px;padding:9px 14px;cursor:pointer;font-weight:700;font-size:13px;color:#fff;background:#0284c7;display:inline-flex;align-items:center;gap:6px;transition:.14s}
+    button.btn{border:0;border-radius:9px;padding:8px 13px;cursor:pointer;font-weight:700;font-size:12.5px;color:#fff;background:#0284c7;display:inline-flex;align-items:center;gap:6px;transition:.14s}
+    button.btn.sm{padding:5px 10px;font-size:11.5px;border-radius:7px}
     button.btn.ok{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#041c13}
     button.btn.gold{background:linear-gradient(135deg,var(--gold),var(--gold2));color:#160d00}
     button.btn.rd{background:var(--rd)}
@@ -38,7 +39,14 @@
     .badge.ok{background:rgba(20,195,142,.16);color:var(--ac);border-color:rgba(20,195,142,.3)}
     .badge.wa{background:rgba(245,166,35,.16);color:var(--gold);border-color:rgba(245,166,35,.32)}
     .badge.no{background:rgba(244,63,94,.16);color:#fda4af;border-color:rgba(244,63,94,.3)}
-    .user-box{border:1px solid var(--bd);border-radius:10px;max-height:210px;overflow:auto;background:var(--bg2);padding:6px;margin-top:6px}
+    .subbox{background:var(--bg2);border:1px solid var(--bd);border-radius:10px;padding:10px;margin-top:8px}
+    .btn-item{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+    .btn-item input{flex:1;min-width:120px}
+    .btn-item select{width:140px}
+    .chk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px;margin-top:8px}
+    .chk{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx);cursor:pointer;background:var(--card2);padding:6px 8px;border-radius:8px;border:1px solid var(--bd)}
+    .chk input{width:auto;margin:0}
+    .user-box{border:1px solid var(--bd);border-radius:10px;max-height:200px;overflow:auto;background:var(--bg2);padding:6px;margin-top:6px}
     .user-row{display:flex;align-items:center;gap:8px;padding:5px 6px;border-bottom:1px solid var(--bd);font-size:12.5px;cursor:pointer}
     .user-row:last-child{border-bottom:0}
     .user-row input{width:auto;margin:0}
@@ -48,6 +56,7 @@
     th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);font-size:12px}
     th{color:var(--mu);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
     .img-prev{max-width:220px;max-height:140px;border-radius:10px;border:1px solid var(--bd2);margin-top:6px;display:none}
+    .muted{color:var(--mu);font-size:11.5px}
   </style>
 </head>
 <body>
@@ -63,26 +72,31 @@
 
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <h2 style="margin:0"><span id="bcCrestSlot"></span> Donkey Bet Telegram Broadcast Composer</h2>
+      <h2 style="margin:0"><span id="bcCrestSlot"></span> Donkey Bet Fast Broadcast Studio</h2>
       <div class="row">
         <span class="badge" id="botStateBadge">Checking bot…</span>
+        <span class="badge wa" id="broadcastersBadge">0 Broadcasters</span>
         <span class="badge ok" id="activeUsersBadge">0 Active Users</span>
-        <button type="button" class="btn mu" id="btnReloadAll">Refresh</button>
+        <button type="button" class="btn mu sm" id="btnReloadAll">Refresh</button>
       </div>
     </div>
+    <div class="muted">Authorized Telegram broadcasters (<code>BROADCASTER_ID</code> in env) can also send <code>/broadcast</code> or <code>/schedule</code> directly to Donkey Bot with live progress, custom emojis, photos/videos, buttons &amp; schedules.</div>
 
     <div class="grid2">
       <div>
         <label class="k">Target Audience</label>
         <select id="targetMode">
           <option value="all">All Active Bot Users</option>
+          <option value="depositors">Depositors Only</option>
+          <option value="non_depositors">Non-Depositors Only</option>
+          <option value="test_broadcasters">Broadcasters Only (Env Test)</option>
           <option value="selected">Selected Users Only</option>
         </select>
 
         <div id="selectedUsersWrap" style="display:none;margin-top:6px">
           <div class="row">
             <input id="userSearchInp" placeholder="Search name, @username, or ID…" style="flex:1">
-            <button type="button" class="btn mu" id="btnClearSel">Clear (<span id="selCount">0</span>)</button>
+            <button type="button" class="btn mu sm" id="btnClearSel">Clear (<span id="selCount">0</span>)</button>
           </div>
           <div class="user-box" id="userPickList"></div>
           <label class="k">Or paste Telegram User IDs (comma / space separated)</label>
@@ -90,15 +104,40 @@
         </div>
 
         <label class="k">Message / Caption Text</label>
+        <div class="row" style="margin-bottom:5px">
+          <button type="button" class="btn mu sm" data-ins="<b>Bold</b>">B</button>
+          <button type="button" class="btn mu sm" data-ins="<i>Italic</i>">I</button>
+          <button type="button" class="btn mu sm" data-ins="<code>CODE</code>">Code</button>
+          <button type="button" class="btn mu sm" data-ins="<tg-spoiler>Spoiler</tg-spoiler>">Spoiler</button>
+          <button type="button" class="btn mu sm" data-ins='<tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji>'>+ TG Premium Emoji</button>
+        </div>
         <textarea id="msgText" rows="5" placeholder="Write your announcement, promo, or bonus alert…"></textarea>
 
-        <label class="k">Schedule Option</label>
-        <div class="row">
-          <select id="scheduleMode" style="max-width:200px">
-            <option value="now">Send Immediately</option>
-            <option value="later">Schedule Date &amp; Time</option>
+        <div class="subbox">
+          <div class="row" style="justify-content:space-between">
+            <strong style="font-size:12.5px">Telegram Premium &amp; Delivery Options</strong>
+            <select id="parseModeSel" style="width:auto;min-width:155px;padding:5px 8px;font-size:12px">
+              <option value="">Plain Text</option>
+              <option value="HTML" selected>HTML (&lt;tg-emoji&gt; ready)</option>
+              <option value="MarkdownV2">MarkdownV2</option>
+            </select>
+          </div>
+          <label class="k">Telegram Message Effect</label>
+          <select id="effectSel">
+            <option value="">Default (No Effect)</option>
+            <option value="fire">🔥 Fire Reaction Effect</option>
+            <option value="party">🎉 Celebration Confetti</option>
+            <option value="heart">❤️ Heart Effect</option>
+            <option value="star">⭐ Star / Golden Effect</option>
+            <option value="thumbs">👍 Thumbs Up Effect</option>
           </select>
-          <input id="scheduleAtInp" type="datetime-local" style="display:none;max-width:240px">
+          <div class="chk-grid">
+            <label class="chk"><input type="checkbox" id="optCapAbove"> Caption Above Media</label>
+            <label class="chk"><input type="checkbox" id="optSpoiler"> Media Spoiler Blur</label>
+            <label class="chk"><input type="checkbox" id="optProtect"> Protect Content</label>
+            <label class="chk"><input type="checkbox" id="optSilent"> Silent Notification</label>
+            <label class="chk"><input type="checkbox" id="optNoPreview"> Disable Link Preview</label>
+          </div>
         </div>
       </div>
 
@@ -106,27 +145,50 @@
         <label class="k">Optional Image URL (https://...)</label>
         <input id="imgUrlInp" placeholder="https://example.com/banner.jpg">
 
-        <label class="k">Or Upload Image File (PNG/JPG/WEBP, max 4 MB)</label>
+        <label class="k">Or Upload Image File (PNG/JPG/WEBP/GIF, max 4 MB)</label>
         <div class="row">
           <input id="imgFileInp" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="flex:1">
-          <button type="button" class="btn mu" id="btnClearImg">Remove Image</button>
+          <button type="button" class="btn mu sm" id="btnClearImg">Remove</button>
         </div>
         <img id="imgPreview" class="img-prev" alt="Broadcast preview">
 
-        <label class="k">Optional Inline Button Label</label>
-        <input id="btnLabelInp" maxlength="64" placeholder="e.g. Play Aviator Now">
+        <div class="subbox">
+          <div class="row" style="justify-content:space-between">
+            <strong style="font-size:12.5px">Inline Buttons (up to 6)</strong>
+            <div class="row">
+              <button type="button" class="btn mu sm" id="btnAddPlayPreset">+ Play App</button>
+              <button type="button" class="btn mu sm" id="btnAddChannelPreset">+ Channel</button>
+              <button type="button" class="btn ok sm" id="btnAddRowBtn">+ Add Button</button>
+            </div>
+          </div>
+          <div id="buttonsBuilder"></div>
+        </div>
 
-        <label class="k">Optional Inline Button Link &amp; Type</label>
-        <div class="row">
-          <input id="btnUrlInp" placeholder="https://t.me/Donkeybetbot/ethiopia" style="flex:1">
-          <select id="btnTypeSel" style="max-width:155px">
-            <option value="url">Open Link (URL)</option>
-            <option value="webapp">Mini App (WebApp)</option>
-          </select>
+        <div class="subbox">
+          <strong style="font-size:12.5px">Schedule &amp; Repeat</strong>
+          <div class="row" style="margin-top:6px">
+            <button type="button" class="btn mu sm" data-sched="now">Now</button>
+            <button type="button" class="btn mu sm" data-sched="15m">+15 Min</button>
+            <button type="button" class="btn mu sm" data-sched="1h">+1 Hour</button>
+            <button type="button" class="btn mu sm" data-sched="10am">Daily 10:00 EAT</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <select id="scheduleMode" style="flex:1;min-width:140px">
+              <option value="now">Send Immediately</option>
+              <option value="later">Schedule Date &amp; Time</option>
+            </select>
+            <select id="repeatRuleSel" style="width:130px">
+              <option value="none">One-Time</option>
+              <option value="daily">Repeat Daily</option>
+              <option value="weekly">Repeat Weekly</option>
+            </select>
+          </div>
+          <input id="scheduleAtInp" type="datetime-local" style="display:none;margin-top:8px">
         </div>
 
         <div class="row" style="margin-top:14px">
-          <button type="button" class="btn gold" id="btnSendBroadcast">Send Broadcast</button>
+          <button type="button" class="btn mu" id="btnSendTest">Send Test to Broadcasters</button>
+          <button type="button" class="btn gold" id="btnSendBroadcast">Send Fast Broadcast</button>
         </div>
       </div>
     </div>
@@ -159,13 +221,14 @@ let PIN = '', ACTOR = 'Admin';
 let uploadedDataUrl = '';
 const selectedIds = new Set();
 let cachedUsers = [];
+let buttonRows = [{ text: '', url: '', type: 'url' }];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 if ($('bcCrestSlot')) $('bcCrestSlot').innerHTML = `<img src="/assets/aistudio/1796309659148_1__a561cd5e.jpg" alt="Donkey Bet" style="width:24px;height:24px;border-radius:5px;object-fit:cover;border:1px solid rgba(245,166,35,.45);display:block">`;
 if ($('btnReloadAll')) $('btnReloadAll').innerHTML = `${dkIco('refresh', 14)} Refresh`;
-if ($('btnSendBroadcast')) $('btnSendBroadcast').innerHTML = `${dkIco('send', 14)} Send Broadcast`;
+if ($('btnSendBroadcast')) $('btnSendBroadcast').innerHTML = `${dkIco('send', 14)} Send Fast Broadcast`;
 if ($('progressTitle')) $('progressTitle').innerHTML = `${dkIco('megaphone', 16)} Broadcast Sending Progress`;
 if ($('scheduledTitle')) $('scheduledTitle').innerHTML = `${dkIco('clock', 16)} Scheduled &amp; Active Broadcasts`;
 if ($('historyTitle')) $('historyTitle').innerHTML = `${dkIco('receipt', 16)} Broadcast Delivery History`;
@@ -228,6 +291,100 @@ async function api(path, method = 'GET', body) {
   }
 }
 
+function renderButtonsBuilder() {
+  const wrap = $('buttonsBuilder');
+  if (!wrap) return;
+  wrap.innerHTML = buttonRows.map((b, idx) => `
+    <div class="btn-item">
+      <input placeholder="Button label" maxlength="64" data-bidx="${idx}" data-bf="text" value="${esc(b.text)}">
+      <input placeholder="${b.type === 'copy' ? 'Text to copy (e.g. DONKEY50)' : 'https://...'}" data-bidx="${idx}" data-bf="url" value="${esc(b.url)}">
+      <select data-bidx="${idx}" data-bf="type">
+        <option value="url" ${b.type === 'url' ? 'selected' : ''}>Link (URL)</option>
+        <option value="webapp" ${b.type === 'webapp' ? 'selected' : ''}>Mini App</option>
+        <option value="copy" ${b.type === 'copy' ? 'selected' : ''}>Copy Text</option>
+      </select>
+      ${buttonRows.length > 1 ? `<button type="button" class="btn rd sm" data-bdel="${idx}">×</button>` : ''}
+    </div>
+  `).join('');
+
+  wrap.querySelectorAll('[data-bidx]').forEach(el => {
+    const upd = () => {
+      const i = Number(el.dataset.bidx);
+      const f = el.dataset.bf;
+      if (buttonRows[i]) buttonRows[i][f] = el.value;
+      if (f === 'type') renderButtonsBuilder();
+    };
+    el.oninput = upd;
+    el.onchange = upd;
+  });
+  wrap.querySelectorAll('[data-bdel]').forEach(btn => {
+    btn.onclick = () => {
+      buttonRows.splice(Number(btn.dataset.bdel), 1);
+      if (!buttonRows.length) buttonRows.push({ text: '', url: '', type: 'url' });
+      renderButtonsBuilder();
+    };
+  });
+}
+renderButtonsBuilder();
+
+$('btnAddRowBtn').onclick = () => {
+  if (buttonRows.length >= 6) return toast('Max 6 inline buttons per broadcast', true);
+  buttonRows.push({ text: '', url: '', type: 'url' });
+  renderButtonsBuilder();
+};
+$('btnAddPlayPreset').onclick = () => {
+  if (buttonRows.length === 1 && !buttonRows[0].text && !buttonRows[0].url) buttonRows = [];
+  if (buttonRows.length >= 6) return toast('Max 6 buttons', true);
+  buttonRows.push({ text: '🎮 Play Donkey Bet', url: window.location.origin + '/', type: 'webapp' });
+  renderButtonsBuilder();
+};
+$('btnAddChannelPreset').onclick = () => {
+  if (buttonRows.length === 1 && !buttonRows[0].text && !buttonRows[0].url) buttonRows = [];
+  if (buttonRows.length >= 6) return toast('Max 6 buttons', true);
+  buttonRows.push({ text: '📢 Official Channel', url: 'https://t.me/DonkeyBetofficial', type: 'url' });
+  renderButtonsBuilder();
+};
+
+document.querySelectorAll('[data-ins]').forEach(btn => {
+  btn.onclick = () => {
+    const ta = $('msgText');
+    const snip = btn.dataset.ins || '';
+    const s = ta.selectionStart || ta.value.length;
+    const e = ta.selectionEnd || ta.value.length;
+    ta.value = ta.value.slice(0, s) + snip + ta.value.slice(e);
+    ta.focus();
+    $('parseModeSel').value = 'HTML';
+  };
+});
+
+const toLocalDatetimeInput = d => {
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+document.querySelectorAll('[data-sched]').forEach(btn => {
+  btn.onclick = () => {
+    const mode = btn.dataset.sched;
+    if (mode === 'now') {
+      $('scheduleMode').value = 'now';
+      $('repeatRuleSel').value = 'none';
+      $('scheduleMode').onchange();
+      return;
+    }
+    const target = new Date();
+    if (mode === '15m') target.setMinutes(target.getMinutes() + 15);
+    else if (mode === '1h') target.setHours(target.getHours() + 1);
+    else if (mode === '10am') {
+      target.setHours(10, 0, 0, 0);
+      if (target.getTime() <= Date.now() + 60000) target.setDate(target.getDate() + 1);
+      $('repeatRuleSel').value = 'daily';
+    }
+    $('scheduleMode').value = 'later';
+    $('scheduleAtInp').value = toLocalDatetimeInput(target);
+    $('scheduleMode').onchange();
+  };
+});
+
 $('pinSaveBtn').onclick = () => {
   PIN = $('pinInp').value.trim();
   if (!PIN) return;
@@ -244,7 +401,7 @@ $('targetMode').onchange = () => {
 $('scheduleMode').onchange = () => {
   const later = $('scheduleMode').value === 'later';
   $('scheduleAtInp').style.display = later ? 'block' : 'none';
-  $('btnSendBroadcast').innerHTML = later ? `${dkIco('clock', 14)} Schedule Broadcast` : `${dkIco('send', 14)} Send Broadcast`;
+  $('btnSendBroadcast').innerHTML = later ? `${dkIco('clock', 14)} Schedule Broadcast` : `${dkIco('send', 14)} Send Fast Broadcast`;
 };
 
 $('btnClearSel').onclick = () => {
@@ -339,7 +496,7 @@ let pollTimer = null;
 function scheduleProgressPoll(isRunning) {
   clearTimeout(pollTimer);
   if (isRunning) {
-    pollTimer = setTimeout(() => loadList(), 1200);
+    pollTimer = setTimeout(() => loadList(), 1000);
   }
 }
 
@@ -349,6 +506,8 @@ async function loadList() {
   if (!d.success) return;
   $('botStateBadge').textContent = d.botConfigured ? 'Bot Connected' : 'Demo Mode (No BOT_TOKEN)';
   $('botStateBadge').className = 'badge ' + (d.botConfigured ? 'ok' : 'wa');
+  $('broadcastersBadge').textContent = `${Number(d.broadcasterIdsCount || 0)} Broadcaster(s)`;
+  $('broadcastersBadge').className = 'badge ' + (d.broadcasterIdsCount ? 'ok' : 'wa');
 
   const p = d.runningProgress;
   if (d.runningJobId && p) {
@@ -358,10 +517,11 @@ async function loadList() {
     $('progressCard').style.display = 'block';
     $('progressBox').innerHTML = `
       <div class="row" style="justify-content:space-between;margin-bottom:6px">
-        <span>Job <code>${esc(p.jobId)}</code> · ${p.targetMode === 'selected' ? 'Selected Users' : 'All Active Users'}</span>
+        <span>Job <code>${esc(p.jobId)}</code> · ${esc(p.targetMode)}</span>
         <span>
           <span class="badge ok">${Number(p.sent || 0)} sent</span>
           <span class="badge ${p.failed ? 'no' : ''}">${Number(p.failed || 0)} failed</span>
+          <span class="badge wa">${Number(p.ratePerSec || 0)} msg/s · ETA ${Number(p.etaSec || 0)}s</span>
           <span class="badge">${done} / ${total} (${pct}%)</span>
         </span>
       </div>
@@ -378,15 +538,15 @@ async function loadList() {
 
   const sched = d.scheduled || [];
   $('scheduledBox').innerHTML = sched.length ? `<table>
-    <tr><th>ID</th><th>Target</th><th>Content</th><th>Button</th><th>Schedule</th><th>Status</th><th>Action</th></tr>
+    <tr><th>ID</th><th>Target</th><th>Content</th><th>Buttons</th><th>Schedule / Repeat</th><th>Status</th><th>Action</th></tr>
     ${sched.map(j => `<tr>
       <td><code>${esc(j.id)}</code></td>
-      <td>${j.targetMode === 'selected' ? `${j.userIdsCount} Selected` : 'All Users'}</td>
-      <td>${j.hasImage ? '[Image] ' : ''}${esc(j.textPreview || '(Image)')}</td>
+      <td>${j.targetMode === 'selected' ? `${j.userIdsCount} Selected` : esc(j.targetMode)}</td>
+      <td>${j.hasImage ? '[Media] ' : ''}${esc(j.textPreview || '(Media)')}</td>
       <td>${j.buttonText ? esc(j.buttonText) : '—'}</td>
-      <td>${j.scheduleAt ? new Date(j.scheduleAt).toLocaleString() : 'Immediate'}</td>
+      <td>${j.scheduleAt ? new Date(j.scheduleAt).toLocaleString() : 'Immediate'} · <b>${esc(j.repeatRule || 'none')}</b></td>
       <td><span class="badge wa">${esc(j.status)}</span></td>
-      <td>${j.status === 'SCHEDULED' ? `<button type="button" class="btn rd" data-cancel="${esc(j.id)}">Cancel</button>` : '—'}</td>
+      <td>${j.status === 'SCHEDULED' ? `<button type="button" class="btn rd sm" data-cancel="${esc(j.id)}">Cancel</button>` : '—'}</td>
     </tr>`).join('')}
   </table>` : '<span style="color:var(--mu)">No scheduled broadcasts</span>';
 
@@ -400,16 +560,54 @@ async function loadList() {
 
   const hist = d.history || [];
   $('historyBox').innerHTML = hist.length ? `<table>
-    <tr><th>ID</th><th>Target</th><th>Sent / Failed</th><th>Content</th><th>Button</th><th>Finished</th></tr>
+    <tr><th>ID</th><th>Target</th><th>Sent / Speed</th><th>Content</th><th>Buttons &amp; Opts</th><th>Finished</th></tr>
     ${hist.map(h => `<tr>
       <td><code>${esc(h.id)}</code></td>
-      <td>${h.targetMode === 'selected' ? `Selected (${h.targetCount})` : `All (${h.targetCount})`}</td>
-      <td><span class="badge ok">${h.sent} sent</span> ${h.failed ? `<span class="badge no">${h.failed} failed</span>` : ''}${h.lastError ? `<div style="color:var(--rd);font-size:11px;margin-top:2px">${esc(h.lastError)}</div>` : ''}</td>
-      <td>${h.hasImage ? '[Image] ' : ''}${esc(h.textPreview || '(Image)')}</td>
-      <td>${h.buttonText ? esc(h.buttonText) : '—'}</td>
+      <td>${esc(h.targetMode)} (${h.targetCount})</td>
+      <td><span class="badge ok">${h.sent} sent</span> ${h.failed ? `<span class="badge no">${h.failed} failed</span>` : ''} ${h.ratePerSec ? `<span class="badge">${h.ratePerSec} msg/s</span>` : ''}${h.lastError ? `<div style="color:var(--rd);font-size:11px;margin-top:2px">${esc(h.lastError)}</div>` : ''}</td>
+      <td>${h.hasImage ? '[Media] ' : ''}${esc(h.textPreview || '(Media)')}</td>
+      <td>${h.buttonText ? esc(h.buttonText) : '—'}<div class="muted">${esc(h.parseMode || '')}${h.effectId ? ' · Effect' : ''}</div></td>
       <td>${new Date(h.completedAt).toLocaleString()}</td>
     </tr>`).join('')}
   </table>` : '<span style="color:var(--mu)">No broadcasts sent yet</span>';
+}
+
+function buildPayload() {
+  const targetMode = $('targetMode').value;
+  const manual = ($('manualIdsInp').value || '').split(/[\s,]+/).filter(x => /^\d+$/.test(x));
+  const userIds = [...new Set([...selectedIds, ...manual])];
+  const scheduleAt = $('scheduleMode').value === 'later' && $('scheduleAtInp').value
+    ? new Date($('scheduleAtInp').value).toISOString()
+    : '';
+  const buttons = buttonRows
+    .map(b => ({
+      text: String(b.text || '').trim(),
+      url: String(b.url || '').trim(),
+      copyText: b.type === 'copy' ? String(b.url || '').trim() : undefined,
+      type: b.type || 'url'
+    }))
+    .filter(b => b.text && (b.url || b.copyText));
+
+  return {
+    targetMode,
+    userIds,
+    text: $('msgText').value.trim(),
+    imageUrl: $('imgUrlInp').value.trim(),
+    imageDataUrl: uploadedDataUrl,
+    buttons,
+    buttonText: buttons[0]?.text || '',
+    buttonUrl: buttons[0]?.url || '',
+    buttonType: buttons[0]?.type || 'url',
+    scheduleAt,
+    repeatRule: $('repeatRuleSel').value,
+    parseMode: $('parseModeSel').value,
+    effect: $('effectSel').value,
+    showCaptionAboveMedia: $('optCapAbove').checked,
+    hasSpoiler: $('optSpoiler').checked,
+    protectContent: $('optProtect').checked,
+    disableNotification: $('optSilent').checked,
+    disableWebPagePreview: $('optNoPreview').checked
+  };
 }
 
 async function loadAll() {
@@ -422,23 +620,18 @@ async function loadAll() {
 
 $('btnReloadAll').onclick = loadAll;
 
-$('btnSendBroadcast').onclick = async () => {
-  const targetMode = $('targetMode').value;
-  const manual = ($('manualIdsInp').value || '').split(/[\s,]+/).filter(x => /^\d+$/.test(x));
-  const userIds = [...new Set([...selectedIds, ...manual])];
-  const scheduleAt = $('scheduleMode').value === 'later' ? $('scheduleAtInp').value : '';
-  const payload = {
-    targetMode,
-    userIds,
-    text: $('msgText').value.trim(),
-    imageUrl: $('imgUrlInp').value.trim(),
-    imageDataUrl: uploadedDataUrl,
-    buttonText: $('btnLabelInp').value.trim(),
-    buttonUrl: $('btnUrlInp').value.trim(),
-    buttonType: $('btnTypeSel').value,
-    scheduleAt
-  };
+$('btnSendTest').onclick = async () => {
+  $('btnSendTest').disabled = true;
+  try {
+    const r = await api('/api/admin/broadcast/test', 'POST', buildPayload());
+    toast(r.message || (r.success ? 'Test preview delivered' : 'Test failed'), !r.success);
+  } finally {
+    $('btnSendTest').disabled = false;
+  }
+};
 
+$('btnSendBroadcast').onclick = async () => {
+  const payload = buildPayload();
   $('btnSendBroadcast').disabled = true;
   try {
     const r = await api('/api/admin/broadcast/send', 'POST', payload);

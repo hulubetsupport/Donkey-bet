@@ -317,14 +317,13 @@ function registerSportsbook(app, ctx) {
         wagerRequirementLeft: u.wager_requirement_left,
         totalDeposited: u.total_deposited,
         firstDepositCompleted: u.first_deposit_completed,
-        depositOddsLeft: u.deposit_odds_left,
-        wager: stake,
-        oddDelta: sel.odds
+        depositWagerLeft: u.deposit_odds_left,
+        wager: stake
       });
       await c.query(
         `UPDATE users SET balance=$1,total_wagered=total_wagered+$2,
          bonus_balance=$3,wager_requirement_left=$4,deposit_odds_left=$5,last_active_at=NOW() WHERE user_id=$6`,
-        [newBal, stake, prog.newBonusBalance, prog.newWagerRequirementLeft, prog.newDepositOddsLeft, uid]
+        [newBal, stake, prog.newBonusBalance, prog.newWagerRequirementLeft, prog.newDepositWagerLeft, uid]
       );
       await c.query(
         `INSERT INTO sports_bets (ticket_id,bet_id,user_id,username,match_id,match_title,market,odds,stake,potential_win,cashout_value,status)

@@ -28,7 +28,7 @@ if (process.env.NODE_ENV !== 'test') {
 const { createMockPool } = require('./mock-db');
 const { r2, num, cashbackDue, kenoCycleState } = require('./lib/game-math');
 const { createTtlCache, createRateTracker, createChatBuffer } = require('./lib/cache');
-const { SPIN_SLICES, DEFAULT_DEPOSIT_ODD_REQ, DEFAULT_DEPOSIT_WAGER_MULT, rollSpinPrize, getSpinAvailability, computeClaimableCashback, computeFirstDepositBonus, computeWithdrawableBalance, evaluateWithdrawalEligibility } = require('./lib/bonus-engine');
+const { SPIN_SLICES, DEFAULT_DEPOSIT_WAGER_MULT, rollSpinPrize, getSpinAvailability, computeClaimableCashback, computeFirstDepositBonus, computeWithdrawableBalance, evaluateWithdrawalEligibility } = require('./lib/bonus-engine');
 const { runTwelveHourAuditAndPrune, getRetentionStats, getReports12h } = require('./lib/audit-rollup');
 const { registerTelegramBot } = require('./lib/telegram-bot');
 const { mountAllGames, CRASH_GAMES } = require('./games');
@@ -89,7 +89,7 @@ let chatSendCount = 0;
 
 const CONFIG = {
   TARGET_RTP: 0.70, AGENT_COMMISSION: 0.02, WELCOME_BONUS: 15, REFERRAL_BONUS: 30,
-  MIN_FIRST_DEP: 100, WAGER_REQ_MULT: 50, DEPOSIT_ODD_REQ: DEFAULT_DEPOSIT_ODD_REQ, DEPOSIT_WAGER_MULT: DEFAULT_DEPOSIT_WAGER_MULT, FIRST_DEP_BONUS_MIN: 100, FIRST_DEP_BONUS_PCT: 50,
+  MIN_FIRST_DEP: 100, WAGER_REQ_MULT: 100, DEPOSIT_ODD_REQ: DEFAULT_DEPOSIT_WAGER_MULT, DEPOSIT_WAGER_MULT: DEFAULT_DEPOSIT_WAGER_MULT, FIRST_DEP_BONUS_MIN: 100, FIRST_DEP_BONUS_PCT: 50,
   MIN_DEP: 100, MAX_DEP: 100000, MIN_WTH: 100, MAX_WTH: 50000,
   KENO_RTP: 0.70,   // Keno return-to-player
   BUFFALO_RTP: 0.70, // Young Buffalo return-to-player
@@ -302,9 +302,9 @@ const userView = (u, isNew) => {
     bonusBalance: u.bonus_balance,
     wagerRequirementLeft: u.wager_requirement_left,
     totalDeposited: u.total_deposited,
-    depositOddsLeft: u.deposit_odds_left,
+    depositWagerLeft: u.deposit_odds_left,
     firstDepositCompleted: u.first_deposit_completed,
-    depositOddReq: CONFIG.DEPOSIT_ODD_REQ
+    depositWagerMult: CONFIG.DEPOSIT_WAGER_MULT
   });
   return {
     success: true, isNew, userId: u.user_id, username: u.telegram_username, name: u.full_name,
@@ -314,12 +314,16 @@ const userView = (u, isNew) => {
     firstDepositCompleted: u.first_deposit_completed,
     wagerRequirementLeft: num(u.wager_requirement_left),
     wagerReqMult: CONFIG.WAGER_REQ_MULT,
-    depositOddReq: wInfo.depositOddReq,
-    depositOddsLeft: wInfo.depositOddsLeft,
-    depositWagerMult: wInfo.depositOddReq,
-    depositWagerLeft: wInfo.depositOddsLeft,
+    depositOddReq: wInfo.depositWagerMult,
+    depositOddsLeft: wInfo.depositWagerLeft,
+    depositWagerMult: wInfo.depositWagerMult,
+    depositWagerLeft: wInfo.depositWagerLeft,
     firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
     firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
+    minDep: CONFIG.MIN_DEP,
+    maxDep: CONFIG.MAX_DEP,
+    minWd: CONFIG.MIN_WTH,
+    maxWd: CONFIG.MAX_WTH,
     role: u.role, status: u.status
   };
 };
@@ -415,6 +419,12 @@ async function ensureSchema() {
         await pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, v]);
       }
     }
+    const v3Base = await pool.query(`INSERT INTO system_settings (key,value) VALUES ('bonus_baseline_v3_100x_5x','done') ON CONFLICT (key) DO NOTHING RETURNING key`);
+    if (v3Base.rowCount === 1) {
+      for (const [k, v] of [['wager_req_mult', '100'], ['deposit_wager_mult', '5'], ['min_dep', '100'], ['min_wth', '100'], ['max_wth', '50000']]) {
+        await pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, v]);
+      }
+    }
   } catch (_) {}
   await smsVerifier.ensureSchemaAndToken();
 }
@@ -432,15 +442,20 @@ async function loadSettings() {
       if (key === 'agent_commission' && Number.isFinite(norm(value))) CONFIG.AGENT_COMMISSION = norm(value);
       if (key === 'welcome_bonus' && Number.isFinite(parseFloat(value))) CONFIG.WELCOME_BONUS = parseFloat(value);
       if (key === 'referral_bonus' && Number.isFinite(parseFloat(value))) CONFIG.REFERRAL_BONUS = parseFloat(value);
-      if (key === 'wager_req_mult') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 1 && v <= 100) CONFIG.WAGER_REQ_MULT = v; }
+      if (key === 'wager_req_mult') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 1 && v <= 200) CONFIG.WAGER_REQ_MULT = v; }
+      if (key === 'deposit_wager_mult') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 1 && v <= 50) { CONFIG.DEPOSIT_WAGER_MULT = v; CONFIG.DEPOSIT_ODD_REQ = v; } }
+      if (key === 'min_dep') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 10 && v <= 100000) CONFIG.MIN_DEP = v; }
+      if (key === 'min_wth') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 10 && v <= 100000) CONFIG.MIN_WTH = v; }
+      if (key === 'max_wth') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 10 && v <= 10000000) CONFIG.MAX_WTH = v; }
       if (key === 'first_dep_bonus_pct') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 0 && v <= 200) CONFIG.FIRST_DEP_BONUS_PCT = v; }
       if (key === 'first_dep_bonus_min') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 50) CONFIG.FIRST_DEP_BONUS_MIN = v; }
       if (key === 'agent_pin_hash' && typeof value === 'string' && value.includes(':')) agentPinHash = value;
       if (key === 'cashback_percent') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 1 && v <= 50) CASHBACK.percent = v; }
       if (key === 'cashback_min_loss') { const v = parseFloat(value); if (Number.isFinite(v) && v >= 10) CASHBACK.minLoss = v; }
     });
+    if (CONFIG.MAX_WTH < CONFIG.MIN_WTH) CONFIG.MAX_WTH = CONFIG.MIN_WTH;
   } catch (e) { console.warn('settings not loaded:', e.message); }
-  console.log(`Settings: RTP=${CONFIG.TARGET_RTP * 100}% (Keno ${CONFIG.KENO_RTP * 100}%, Buffalo ${CONFIG.BUFFALO_RTP * 100}%) commission=${CONFIG.AGENT_COMMISSION * 100}% welcome=${CONFIG.WELCOME_BONUS} ref=${CONFIG.REFERRAL_BONUS} bonusWager=${CONFIG.WAGER_REQ_MULT}x firstDep=${CONFIG.FIRST_DEP_BONUS_PCT}%@${CONFIG.FIRST_DEP_BONUS_MIN} cashback=${CASHBACK.percent}%`);
+  console.log(`Settings: RTP=${CONFIG.TARGET_RTP * 100}% (Keno ${CONFIG.KENO_RTP * 100}%, Buffalo ${CONFIG.BUFFALO_RTP * 100}%) commission=${CONFIG.AGENT_COMMISSION * 100}% welcome=${CONFIG.WELCOME_BONUS} ref=${CONFIG.REFERRAL_BONUS} bonusWager=${CONFIG.WAGER_REQ_MULT}x depPlay=${CONFIG.DEPOSIT_WAGER_MULT}x limits dep>=${CONFIG.MIN_DEP} wd=${CONFIG.MIN_WTH}-${CONFIG.MAX_WTH} firstDep=${CONFIG.FIRST_DEP_BONUS_PCT}%@${CONFIG.FIRST_DEP_BONUS_MIN} cashback=${CASHBACK.percent}%`);
 }
 
 // Telegram notifications (player gets a message when a request is approved/rejected; admin chat gets new requests)
@@ -630,8 +645,8 @@ app.get('/api/public/config', h(async (_q, res) => {
     welcomeBonus: CONFIG.WELCOME_BONUS,
     referralBonus: CONFIG.REFERRAL_BONUS,
     wagerReqMult: CONFIG.WAGER_REQ_MULT,
-    depositOddReq: CONFIG.DEPOSIT_ODD_REQ,
-    depositWagerMult: CONFIG.DEPOSIT_ODD_REQ,
+    depositOddReq: CONFIG.DEPOSIT_WAGER_MULT,
+    depositWagerMult: CONFIG.DEPOSIT_WAGER_MULT,
     firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
     firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
     cashbackPercent: CASHBACK.percent,
@@ -639,7 +654,11 @@ app.get('/api/public/config', h(async (_q, res) => {
     minBet: CONFIG.MIN_BET,
     maxBet: CONFIG.MAX_BET,
     minDep: CONFIG.MIN_DEP,
+    maxDep: CONFIG.MAX_DEP,
     minWth: CONFIG.MIN_WTH,
+    minWd: CONFIG.MIN_WTH,
+    maxWth: CONFIG.MAX_WTH,
+    maxWd: CONFIG.MAX_WTH,
     botUsername: ENV.BOT_USERNAME || 'Donkeybetbot',
     paymentAccounts: accs.list,
     primaryAccounts: {
@@ -762,9 +781,9 @@ app.get('/api/bonus/status', userAuth, limit('bonusstat', 240, 60e3), h(async (r
     bonusBalance: u.bonus_balance,
     wagerRequirementLeft: u.wager_requirement_left,
     totalDeposited: u.total_deposited,
-    depositOddsLeft: u.deposit_odds_left,
+    depositWagerLeft: u.deposit_odds_left,
     firstDepositCompleted: u.first_deposit_completed,
-    depositOddReq: CONFIG.DEPOSIT_ODD_REQ
+    depositWagerMult: CONFIG.DEPOSIT_WAGER_MULT
   });
   res.json({
     success: true,
@@ -776,13 +795,16 @@ app.get('/api/bonus/status', userAuth, limit('bonusstat', 240, 60e3), h(async (r
     totalWagered: num(u.total_wagered),
     wagerRequirementLeft: num(u.wager_requirement_left),
     wagerReqMult: CONFIG.WAGER_REQ_MULT,
-    depositOddReq: wInfo.depositOddReq,
-    depositOddsLeft: wInfo.depositOddsLeft,
-    depositWagerMult: wInfo.depositOddReq,
-    depositWagerLeft: wInfo.depositOddsLeft,
+    depositOddReq: wInfo.depositWagerMult,
+    depositOddsLeft: wInfo.depositWagerLeft,
+    depositWagerMult: wInfo.depositWagerMult,
+    depositWagerLeft: wInfo.depositWagerLeft,
     firstDepositCompleted: u.first_deposit_completed,
     firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
     firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
+    minDep: CONFIG.MIN_DEP,
+    minWd: CONFIG.MIN_WTH,
+    maxWd: CONFIG.MAX_WTH,
     welcomeBonus: CONFIG.WELCOME_BONUS,
     referralBonus: CONFIG.REFERRAL_BONUS,
     referralCount: Number(u.referral_count || 0),
@@ -1077,8 +1099,8 @@ const appCtx = {
 };
 const { shared: gameShared, settleAllStale } = mountAllGames(app, appCtx, __dirname);
 const sportsbook = registerSportsbook(app, appCtx);
-registerTelegramBot(app, { pool, env: ENV, config: CONFIG, notify });
-registerBroadcastRoutes(app, { pool, env: ENV, admin, h, Biz, alog });
+const broadcastService = registerBroadcastRoutes(app, { pool, env: ENV, admin, h, Biz, alog });
+registerTelegramBot(app, { pool, env: ENV, config: CONFIG, notify, broadcastService });
 
 // Safety net: settle rounds whose player disappeared + enforce 12-hour audit & retention cleanup
 async function expireDeposits() {
@@ -1339,10 +1361,10 @@ app.post('/api/cashier/withdraw', userAuth, limit('wd', 10, 60e3), h(async (req,
       bonusBalance: u.bonus_balance,
       wagerRequirementLeft: u.wager_requirement_left,
       totalDeposited: u.total_deposited,
-      depositOddsLeft: u.deposit_odds_left,
+      depositWagerLeft: u.deposit_odds_left,
       firstDepositCompleted: u.first_deposit_completed,
       bonusWagerMult: CONFIG.WAGER_REQ_MULT,
-      depositOddReq: CONFIG.DEPOSIT_ODD_REQ
+      depositWagerMult: CONFIG.DEPOSIT_WAGER_MULT
     });
     if (!check.allowed) throw new Biz(check.reason);
     const inflight = await c.query(`SELECT 1 FROM universal_bets WHERE user_id=$1 AND status='IN_FLIGHT' AND flight_start > NOW() - INTERVAL '6 minutes' LIMIT 1`, [req.tg.id]);
@@ -1400,9 +1422,17 @@ async function applyDepositCredit(c, uid, amt, refId, auditAction, actor) {
   });
   const afterDep = r2(before + amt);
   const after = r2(afterDep + fdb.bonusAmount);
+  const existingBonusBal = num(usr.bonus_balance);
+  const existingWrLeft = num(usr.wager_requirement_left);
+  const effectivePreBonus = (first && before > 0 && existingWrLeft > 0)
+    ? Math.max(existingBonusBal, before)
+    : existingBonusBal;
+  const nextBonusBal = r2(effectivePreBonus + fdb.bonusAmount);
+  const depositWagerAdded = r2(amt * CONFIG.DEPOSIT_WAGER_MULT);
+  const nextDepositWagerLeft = r2(num(usr.deposit_odds_left) + depositWagerAdded);
   await c.query(
-    `UPDATE users SET balance=$1,total_deposited=total_deposited+$2,first_deposit_completed='YES',bonus_balance=bonus_balance+$3,wager_requirement_left=wager_requirement_left+$4,deposit_odds_left=$5 WHERE user_id=$6`,
-    [after, amt, fdb.bonusAmount, fdb.wagerAdded, CONFIG.DEPOSIT_ODD_REQ, uid]
+    `UPDATE users SET balance=$1,total_deposited=total_deposited+$2,first_deposit_completed='YES',bonus_balance=$3,wager_requirement_left=wager_requirement_left+$4,deposit_odds_left=$5 WHERE user_id=$6`,
+    [after, amt, nextBonusBal, fdb.wagerAdded, nextDepositWagerLeft, uid]
   );
   await audit(c, uid, auditAction, amt, before, afterDep, refId);
   if (fdb.bonusAmount > 0) {
@@ -1414,7 +1444,7 @@ async function applyDepositCredit(c, uid, amt, refId, auditAction, actor) {
     await audit(c, uid, 'FIRST_DEPOSIT_BONUS', fdb.bonusAmount, afterDep, after, bId);
   }
   if (first && amt >= CONFIG.MIN_FIRST_DEP) await creditReferral(c, uid);
-  return { before, after, first, bonusAmt: fdb.bonusAmount, bonusWr: fdb.wagerAdded, pct: fdb.percent };
+  return { before, after, first, bonusAmt: fdb.bonusAmount, bonusWr: fdb.wagerAdded, pct: fdb.percent, depositWagerAdded };
 }
 
 async function creditReferral(c, uid) {
@@ -1675,6 +1705,7 @@ const dashboard = h(async (req, res) => {
         firstDepBonusMin: CONFIG.FIRST_DEP_BONUS_MIN,
         firstDepBonusPct: CONFIG.FIRST_DEP_BONUS_PCT,
         wagerReqMult: CONFIG.WAGER_REQ_MULT,
+        depositWagerMult: CONFIG.DEPOSIT_WAGER_MULT,
         minDep: CONFIG.MIN_DEP, maxDep: CONFIG.MAX_DEP, minWd: CONFIG.MIN_WTH, maxWd: CONFIG.MAX_WTH
       },
       system: {
@@ -2536,49 +2567,85 @@ app.post('/api/admin/reward-users', admin, h(async (req, res) => {
 app.post('/api/admin/update-settings', admin, h(async (req, res) => {
   const norm = v => { const x = parseFloat(v); return x > 1 ? x / 100 : x; };
   const saveKey = (k, val) => pool.query(`INSERT INTO system_settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2`, [k, String(val)]);
-  const { targetRtp, agentCommission, kenoRtp, buffaloRtp, welcomeBonus, referralBonus, cashbackPercent, firstDepBonusPct, firstDepBonusMin, wagerReqMult } = req.body;
+  const {
+    targetRtp, agentCommission, kenoRtp, buffaloRtp,
+    welcomeBonus, referralBonus, cashbackPercent,
+    firstDepBonusPct, firstDepBonusMin, wagerReqMult,
+    depositWagerMult, minDep, minWd, maxWd
+  } = req.body;
+
+  const updates = [];
+  let nextMinWd = CONFIG.MIN_WTH;
+  let nextMaxWd = CONFIG.MAX_WTH;
+
   if (kenoRtp !== undefined) {
     const v = norm(kenoRtp); if (!(v >= 0.5 && v <= 0.99)) throw new Biz('Keno RTP must be between 50% and 99%');
-    CONFIG.KENO_RTP = v; await saveKey('keno_rtp', v);
+    updates.push(['keno_rtp', v, () => { CONFIG.KENO_RTP = v; }]);
   }
   if (buffaloRtp !== undefined) {
     const v = norm(buffaloRtp); if (!(v >= 0.5 && v <= 0.99)) throw new Biz('Young Buffalo RTP must be between 50% and 99%');
-    CONFIG.BUFFALO_RTP = v; await saveKey('buffalo_rtp', v);
+    updates.push(['buffalo_rtp', v, () => { CONFIG.BUFFALO_RTP = v; }]);
   }
   if (targetRtp !== undefined) {
     const v = norm(targetRtp); if (!(v >= 0.5 && v <= 0.99)) throw new Biz('RTP must be between 50% and 99%');
-    CONFIG.TARGET_RTP = v; await saveKey('target_rtp', v);
+    updates.push(['target_rtp', v, () => { CONFIG.TARGET_RTP = v; }]);
   }
   if (agentCommission !== undefined) {
     const v = norm(agentCommission); if (!(v >= 0 && v <= 0.2)) throw new Biz('Commission must be between 0% and 20%');
-    CONFIG.AGENT_COMMISSION = v; await saveKey('agent_commission', v);
+    updates.push(['agent_commission', v, () => { CONFIG.AGENT_COMMISSION = v; }]);
   }
   if (welcomeBonus !== undefined) {
     const v = r2(welcomeBonus); if (!Number.isFinite(v) || v < 0 || v > 500) throw new Biz('Welcome bonus must be 0 to 500 ETB');
-    CONFIG.WELCOME_BONUS = v; await saveKey('welcome_bonus', v);
+    updates.push(['welcome_bonus', v, () => { CONFIG.WELCOME_BONUS = v; }]);
   }
   if (referralBonus !== undefined) {
     const v = r2(referralBonus); if (!Number.isFinite(v) || v < 0 || v > 1000) throw new Biz('Referral bonus must be 0 to 1000 ETB');
-    CONFIG.REFERRAL_BONUS = v; await saveKey('referral_bonus', v);
+    updates.push(['referral_bonus', v, () => { CONFIG.REFERRAL_BONUS = v; }]);
   }
   if (cashbackPercent !== undefined) {
     const v = r2(cashbackPercent); if (!Number.isFinite(v) || v < 1 || v > 50) throw new Biz('Cashback % must be 1 to 50');
-    CASHBACK.percent = v; await saveKey('cashback_percent', v);
+    updates.push(['cashback_percent', v, () => { CASHBACK.percent = v; }]);
   }
   if (firstDepBonusPct !== undefined) {
     const v = r2(firstDepBonusPct); if (!Number.isFinite(v) || v < 0 || v > 200) throw new Biz('First deposit bonus % must be 0 to 200');
-    CONFIG.FIRST_DEP_BONUS_PCT = v; await saveKey('first_dep_bonus_pct', v);
+    updates.push(['first_dep_bonus_pct', v, () => { CONFIG.FIRST_DEP_BONUS_PCT = v; }]);
   }
   if (firstDepBonusMin !== undefined) {
     const v = r2(firstDepBonusMin); if (!Number.isFinite(v) || v < 50 || v > 50000) throw new Biz('First deposit min must be 50 to 50000 ETB');
-    CONFIG.FIRST_DEP_BONUS_MIN = v; await saveKey('first_dep_bonus_min', v);
+    updates.push(['first_dep_bonus_min', v, () => { CONFIG.FIRST_DEP_BONUS_MIN = v; }]);
   }
   if (wagerReqMult !== undefined) {
-    const v = Math.round(Number(wagerReqMult)); if (!Number.isFinite(v) || v < 1 || v > 100) throw new Biz('Bonus wager multiplier must be 1x to 100x');
-    CONFIG.WAGER_REQ_MULT = v; await saveKey('wager_req_mult', v);
+    const v = Math.round(Number(wagerReqMult)); if (!Number.isFinite(v) || v < 1 || v > 200) throw new Biz('Bonus wager multiplier must be 1x to 200x');
+    updates.push(['wager_req_mult', v, () => { CONFIG.WAGER_REQ_MULT = v; }]);
+  }
+  if (depositWagerMult !== undefined) {
+    const v = Math.round(Number(depositWagerMult)); if (!Number.isFinite(v) || v < 1 || v > 50) throw new Biz('After-deposit play multiplier must be 1x to 50x');
+    updates.push(['deposit_wager_mult', v, () => { CONFIG.DEPOSIT_WAGER_MULT = v; CONFIG.DEPOSIT_ODD_REQ = v; }]);
+  }
+  if (minDep !== undefined) {
+    const v = r2(minDep); if (!Number.isFinite(v) || v < 10 || v > CONFIG.MAX_DEP) throw new Biz(`Minimum deposit must be between 10 and ${CONFIG.MAX_DEP} ETB`);
+    updates.push(['min_dep', v, () => { CONFIG.MIN_DEP = v; }]);
+  }
+  if (minWd !== undefined) {
+    const v = r2(minWd); if (!Number.isFinite(v) || v < 10 || v > 100000) throw new Biz('Minimum withdrawal must be between 10 and 100,000 ETB');
+    nextMinWd = v;
+    updates.push(['min_wth', v, () => { CONFIG.MIN_WTH = v; }]);
+  }
+  if (maxWd !== undefined) {
+    const v = r2(maxWd); if (!Number.isFinite(v) || v < 10 || v > 10000000) throw new Biz('Maximum withdrawal must be between 10 and 10,000,000 ETB');
+    nextMaxWd = v;
+    updates.push(['max_wth', v, () => { CONFIG.MAX_WTH = v; }]);
+  }
+  if (nextMinWd > nextMaxWd) {
+    throw new Biz('Minimum withdrawal cannot exceed maximum withdrawal');
+  }
+
+  for (const [k, v, apply] of updates) {
+    await saveKey(k, v);
+    apply();
   }
   cacheInvalidate('admin:dashboard');
-  alog(req, 'update-settings', JSON.stringify({ targetRtp, kenoRtp, buffaloRtp, agentCommission, welcomeBonus, referralBonus, cashbackPercent, firstDepBonusPct, firstDepBonusMin, wagerReqMult }));
+  alog(req, 'update-settings', JSON.stringify({ targetRtp, kenoRtp, buffaloRtp, agentCommission, welcomeBonus, referralBonus, cashbackPercent, firstDepBonusPct, firstDepBonusMin, wagerReqMult, depositWagerMult, minDep, minWd, maxWd }));
   res.json({ success: true, message: 'Settings saved & applied immediately' });
 }));
 app.post('/api/admin/user-status', admin, h(async (req, res) => {

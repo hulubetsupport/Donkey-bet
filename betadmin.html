@@ -585,10 +585,10 @@ const ACT = {
   quickTopup: () => ask('Manual Player Top-up', [{ k: 'userId', label: 'Telegram User ID' }, { k: 'amount', label: 'Amount (ETB)', type: 'number' }, { k: 'ref', label: 'Bank reference (optional)' }], v => act('/api/admin/topup', { userId: v.userId, amount: v.amount, txnId: v.ref }), 'Credit Player'),
   adj: d => ask('Adjust balance: ' + d.name, [{ k: 'action', label: 'Action', type: 'select', options: ['ADD', 'DEDUCT'] }, { k: 'amount', label: 'Amount (ETB)', type: 'number' }, { k: 'reason', label: 'Reason (required)' }],
     v => v.reason ? act('/api/admin/adjust-balance', { userId: d.id, amount: v.amount, action: v.action, reason: v.reason }) : toast('Reason is required', true), 'Apply'),
-  promoNew: () => ask('New promo code', [{ k: 'code', label: 'Code' }, { k: 'amt', label: 'Bonus Credit (ETB, 50x wager)', type: 'number' }, { k: 'max', label: 'Max uses', type: 'number', value: '100' }], v => act('/api/admin/create-promo', { code: v.code, bonusAmount: v.amt, maxUses: v.max }), 'Create'),
+  promoNew: () => ask('New promo code', [{ k: 'code', label: 'Code' }, { k: 'amt', label: `Bonus Credit (ETB, ${D?.settings?.wagerReqMult ?? 100}x wager)`, type: 'number' }, { k: 'max', label: 'Max uses', type: 'number', value: '100' }], v => act('/api/admin/create-promo', { code: v.code, bonusAmount: v.amt, maxUses: v.max }), 'Create'),
   promoToggle: d => act('/api/admin/toggle-promo', { code: d.code }),
   cashback: () => ask('Distribute cashback', [{ k: 'pct', label: 'Percent of NEW net loss (1-50)', type: 'number', value: String(D?.settings?.cashbackPercent || 10) }, { k: 'min', label: 'Minimum new net loss (ETB)', type: 'number', value: String(D?.settings?.cashbackMinLoss || 100) }],
-    v => sure('Pay ' + v.pct + '% cashback?', `Credits Bonus Balance to eligible players (${D?.settings?.wagerReqMult || 50}x wagering applies).`, () => act('/api/admin/distribute-cashback', { percentage: v.pct, minLoss: v.min })), 'Next'),
+    v => sure('Pay ' + v.pct + '% cashback?', `Credits Bonus Balance to eligible players (${D?.settings?.wagerReqMult ?? 100}x wagering applies).`, () => act('/api/admin/distribute-cashback', { percentage: v.pct, minLoss: v.min })), 'Next'),
   reward: () => ask('Batch reward players', [{ k: 'ids', label: 'Player IDs (comma separated)', long: 1 }, { k: 'amt', label: 'Bonus Credit each (ETB, max 1000)', type: 'number' }],
     v => act('/api/admin/reward-users', { userIds: v.ids.split(/[\s,]+/).filter(Boolean), rewardAmount: v.amt }), 'Send'),
   sportNew: () => ask('Add Live Match', [
@@ -610,11 +610,16 @@ const ACT = {
     const rtp = parseFloat($('#s_rtp').value), krtp = parseFloat($('#s_krtp').value), brtp = parseFloat($('#s_brtp').value), com = parseFloat($('#s_com').value);
     const wb = parseFloat($('#s_wb').value), rb = parseFloat($('#s_rb').value), cb = parseFloat($('#s_cb').value);
     const fdp = parseFloat($('#s_fdp').value), fdm = parseFloat($('#s_fdm').value), wrx = parseFloat($('#s_wrx').value);
+    const dwm = parseFloat($('#s_dwm').value), minDep = parseFloat($('#s_mindep').value);
+    const minWd = parseFloat($('#s_minwd').value), maxWd = parseFloat($('#s_maxwd').value);
     if (!(rtp >= 50 && rtp <= 99) || !(krtp >= 50 && krtp <= 99) || !(brtp >= 50 && brtp <= 99) || !(com >= 0 && com <= 20)) return toast('RTP 50-99, Keno/Buffalo RTP 50-99, Commission 0-20', true);
     if (!(wb >= 0 && wb <= 500) || !(rb >= 0 && rb <= 1000) || !(cb >= 1 && cb <= 50)) return toast('Welcome 0-500, Referral 0-1000, Cashback 1-50%', true);
-    if (!(fdp >= 0 && fdp <= 200) || !(fdm >= 50 && fdm <= 50000) || !(wrx >= 1 && wrx <= 100)) return toast('1st Dep Bonus 0-200%, Min 50+, Wager 1-100x', true);
-    sure('Save settings?', `RTP ${rtp}%, Keno ${krtp}%, Buffalo ${brtp}%, 1st Dep Bonus ${fdp}% on ${fdm}+ ETB (${wrx}x wager).`,
-      () => act('/api/admin/update-settings', { targetRtp: rtp / 100, kenoRtp: krtp / 100, buffaloRtp: brtp / 100, agentCommission: com / 100, welcomeBonus: wb, referralBonus: rb, cashbackPercent: cb, firstDepBonusPct: fdp, firstDepBonusMin: fdm, wagerReqMult: wrx }));
+    if (!(fdp >= 0 && fdp <= 200) || !(fdm >= 50 && fdm <= 50000) || !(wrx >= 1 && wrx <= 200)) return toast('1st Dep Bonus 0-200%, Min 50+, Wager 1-200x', true);
+    if (!(dwm >= 1 && dwm <= 50)) return toast('After-deposit play multiplier must be 1-50x', true);
+    if (!(minDep >= 10 && minDep <= 100000)) return toast('Minimum deposit must be 10-100,000 ETB', true);
+    if (!(minWd >= 10 && minWd <= 100000) || !(maxWd >= 10 && maxWd <= 10000000) || minWd > maxWd) return toast('Check withdrawal limits (min <= max, 10 - 10,000,000 ETB)', true);
+    sure('Save settings?', `RTP ${rtp}%, Bonus ${wrx}x, After-Dep ${dwm}x, Min Dep ${minDep} ETB, Withdrawal ${minWd}-${maxWd} ETB.`,
+      () => act('/api/admin/update-settings', { targetRtp: rtp / 100, kenoRtp: krtp / 100, buffaloRtp: brtp / 100, agentCommission: com / 100, welcomeBonus: wb, referralBonus: rb, cashbackPercent: cb, firstDepBonusPct: fdp, firstDepBonusMin: fdm, wagerReqMult: wrx, depositWagerMult: dwm, minDep, minWd, maxWd }));
   },
   setAgentPin: () => ask('Set Withdrawal Agent PIN', [
     { k: 'pin', label: 'New Withdrawal Agent PIN (4+ chars, must differ from Master PIN)', type: 'password' },
@@ -764,9 +769,10 @@ const playersTable = (rawList, qText = '', opts = {}) => {
   const list = filterPlayers(rawList, qText);
   if (!list.length) return empty('No matching players found');
   const rangeMode = Boolean(opts.rangeMode);
+  const wrTag = (D?.settings?.wagerReqMult ?? 100) + 'x';
   const cols = rangeMode
-    ? ['ID', 'Player', 'Total Bal', 'Bonus (50x)', 'Bets', 'Wagered', 'Won', 'Net', 'Dep / Wd', 'Status', 'Actions']
-    : ['ID', 'Player', 'Total Bal', 'Bonus (50x)', 'Wager Left', '1st Dep', 'Status', 'Wagered', 'Won', 'Actions'];
+    ? ['ID', 'Player', 'Total Bal', `Bonus (${wrTag})`, 'Bets', 'Wagered', 'Won', 'Net', 'Dep / Wd', 'Status', 'Actions']
+    : ['ID', 'Player', 'Total Bal', `Bonus (${wrTag})`, 'Wager Left', '1st Dep', 'Status', 'Wagered', 'Won', 'Actions'];
   const html = tbl(cols, list.map(u => {
     const uDisp = esc(u.name) + (u.telegram_username ? ` <span class="k">@${esc(u.telegram_username)}</span>` : '');
     const acts =
@@ -1039,7 +1045,7 @@ const V = {
           <select onchange="userStatusFilter=this.value;R()">
             <option value="ALL" ${userStatusFilter==='ALL'?'selected':''}>All Statuses</option>
             <option value="active" ${userStatusFilter==='active'?'selected':''}>Active</option>
-            <option value="BONUS" ${userStatusFilter==='BONUS'?'selected':''}>Has Bonus (50x)</option>
+            <option value="BONUS" ${userStatusFilter==='BONUS'?'selected':''}>Has Bonus (${D.settings.wagerReqMult ?? 100}x)</option>
             <option value="suspended" ${userStatusFilter==='suspended'?'selected':''}>Suspended</option>
             <option value="banned" ${userStatusFilter==='banned'?'selected':''}>Banned</option>
           </select>
@@ -1323,7 +1329,7 @@ const V = {
           <select onchange="userStatusFilter=this.value;R()">
             <option value="ALL" ${userStatusFilter==='ALL'?'selected':''}>All Statuses</option>
             <option value="active" ${userStatusFilter==='active'?'selected':''}>Active</option>
-            <option value="BONUS" ${userStatusFilter==='BONUS'?'selected':''}>Has Bonus / 50x Wager</option>
+            <option value="BONUS" ${userStatusFilter==='BONUS'?'selected':''}>Has Bonus / ${D.settings.wagerReqMult ?? 100}x Wager</option>
             <option value="suspended" ${userStatusFilter==='suspended'?'selected':''}>Suspended</option>
             <option value="banned" ${userStatusFilter==='banned'?'selected':''}>Banned</option>
           </select>
@@ -1333,7 +1339,7 @@ const V = {
       </div>
       <input placeholder="Search player name, @username or Telegram ID…" value="${esc(SQ)}" oninput="onSearch(this.value)">
       <div id="ptab">${playersTable(U || D.users)}</div>
-      <p class="k">Bonus credit requires ${D.settings.wagerReqMult || 50}x wagering and cannot be withdrawn directly until wager left hits 0.</p>
+      <p class="k">Bonus credit requires ${D.settings.wagerReqMult ?? 100}x wagering plus a completed first deposit before withdrawal. After deposit, players must wager ${D.settings.depositWagerMult ?? 5}x.</p>
     </div>`;
   },
   Bets() {
@@ -1362,20 +1368,22 @@ const V = {
     </div>`;
   },
   Promo() {
-    const wrx = D.settings.wagerReqMult ?? 50, fdp = D.settings.firstDepBonusPct ?? 50, fdm = D.settings.firstDepBonusMin ?? 100;
+    const wrx = D.settings.wagerReqMult ?? 100, dwm = D.settings.depositWagerMult ?? 5, fdp = D.settings.firstDepBonusPct ?? 50, fdm = D.settings.firstDepBonusMin ?? 100;
     return `<div class="c">
       <h2>Active Bonus Rules</h2>
       <div class="li"><span>First Deposit Cashback (${fdm}+ ETB)</span>${badge(`+${fdp}% Cashback · ${wrx}x Wager`, 'pu')}</div>
-      <div class="li"><span>Bonus Credit Withdrawal Policy</span>${badge(`Playable Only · No Direct Cashout Until ${wrx}x Cleared`, 'wa')}</div>
+      <div class="li"><span>Bonus Credit Withdrawal Policy</span>${badge(`1st Deposit Required + ${wrx}x Wager`, 'wa')}</div>
+      <div class="li"><span>After-Deposit Wagering Policy</span>${badge(`${dwm}x Deposit Play Before Cashout`, 'in')}</div>
+      <div class="li"><span>Withdrawal Limiter (Min / Max)</span>${badge(`${D.settings.minWd ?? 100} – ${D.settings.maxWd ?? 50000} ETB`, 'ok')}</div>
       <div class="li"><span>Welcome Bonus / Referral Bonus (1st Dep)</span><span><b>${etb(D.settings.welcomeBonus ?? 15)}</b> / <b>${etb(D.settings.referralBonus ?? 30)}</b></span></div>
     </div>
     <div class="c"><h2>Promo Codes</h2>${D.promos.length ? D.promos.map(p => `<div class="li"><span><b>${esc(p.c)}</b><br><span class="k">${esc(p.d)}</span></span><span class="row">${badge(p.on ? 'active' : 'off', p.on ? 'ok' : 'no')}${btn(p.on ? 'Disable' : 'Enable', 'promoToggle', { code: p.c }, p.on ? 'm' : 'g2')}</span></div>`).join('') : empty('No promo codes')}<div style="margin-top:10px">${btn('+ New promo', 'promoNew', {}, 'g2')}</div></div>
-    <div class="c"><h2>Cashback &amp; Batch Rewards</h2><p class="k">All bonus payouts credit the player's Bonus Balance with ${wrx}x wagering (cannot be withdrawn directly until wager requirement clears).</p>${btn('Distribute Cashback', 'cashback', {}, 'g2')}${btn('Batch Reward Players', 'reward', {}, 'm')}</div>`;
+    <div class="c"><h2>Cashback &amp; Batch Rewards</h2><p class="k">All bonus payouts credit the player's Bonus Balance with ${wrx}x wagering (requires ${wrx}x wager + 1st deposit before withdrawal).</p>${btn('Distribute Cashback', 'cashback', {}, 'g2')}${btn('Batch Reward Players', 'reward', {}, 'm')}</div>`;
   },
   Settings() {
     const s = D.settings, sys = D.system || {};
     return `<div class="g2cols">
-      <div class="c"><h2>RTP &amp; Bonus Economics</h2>
+      <div class="c"><h2>RTP, Bonus &amp; Cashier Limits</h2>
         <label class="k">Target RTP % (Crash, Slots, Plinko, Roulette, Chicken — 50–99%)</label><input id="s_rtp" type="number" step="0.5" value="${s.targetRtp}">
         <label class="k">Keno RTP % (Fast Keno &amp; Classic Keno — 50–99%)</label><input id="s_krtp" type="number" step="0.5" value="${s.kenoRtp ?? 70}">
         <label class="k">Young Buffalo RTP % (50–99%)</label><input id="s_brtp" type="number" step="0.5" value="${s.buffaloRtp ?? 70}">
@@ -1385,7 +1393,11 @@ const V = {
         <label class="k">Daily Cashback % (1–50%)</label><input id="s_cb" type="number" step="1" value="${s.cashbackPercent ?? 10}">
         <label class="k">First Deposit Cashback % (0–200%)</label><input id="s_fdp" type="number" step="1" value="${s.firstDepBonusPct ?? 50}">
         <label class="k">First Deposit Cashback Min (ETB)</label><input id="s_fdm" type="number" step="10" value="${s.firstDepBonusMin ?? 100}">
-        <label class="k">Bonus Wagering Multiplier (e.g. 50x)</label><input id="s_wrx" type="number" step="1" value="${s.wagerReqMult ?? 50}">
+        <label class="k">Bonus Wagering Multiplier (1–200x, default 100x)</label><input id="s_wrx" type="number" step="1" min="1" max="200" value="${s.wagerReqMult ?? 100}">
+        <label class="k">After-Deposit Play Multiplier (1–50x, default 5x)</label><input id="s_dwm" type="number" step="1" min="1" max="50" value="${s.depositWagerMult ?? 5}">
+        <label class="k">Minimum Deposit (ETB, default 100)</label><input id="s_mindep" type="number" step="10" min="10" max="100000" value="${s.minDep ?? 100}">
+        <label class="k">Minimum Withdrawal (ETB)</label><input id="s_minwd" type="number" step="10" min="10" max="100000" value="${s.minWd ?? 100}">
+        <label class="k">Maximum Withdrawal (ETB)</label><input id="s_maxwd" type="number" step="100" min="10" max="10000000" value="${s.maxWd ?? 50000}">
         ${btn('Save Settings', 'saveSet', {}, 'g2')}
       </div>
       <div>
