@@ -55,6 +55,16 @@
     table{width:100%;border-collapse:collapse}
     th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);font-size:12px}
     th{color:var(--mu);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+    .tg-prev{background:#0b1420;border:1px solid var(--bd2);border-radius:14px;padding:12px;margin-top:10px}
+    .tg-bubble{background:#182533;border-radius:12px 12px 12px 4px;padding:10px 12px;max-width:420px;box-shadow:0 4px 14px rgba(0,0,0,.28);overflow:hidden}
+    .tg-bubble img{width:100%;max-height:190px;object-fit:cover;border-radius:8px;display:block;margin:6px 0}
+    .tg-bubble img.blur{filter:blur(12px)}
+    .tg-txt{font-size:13px;line-height:1.45;color:#eef2f7;white-space:pre-wrap;word-break:break-word}
+    .tg-meta{display:flex;justify-content:flex-end;gap:6px;font-size:10px;color:#7e93a8;margin-top:4px}
+    .tg-kbd{display:grid;gap:5px;max-width:420px;margin-top:6px}
+    .tg-kbd-row{display:flex;gap:5px}
+    .tg-kbtn{flex:1;background:rgba(255,255,255,.11);border:1px solid rgba(255,255,255,.1);color:#fff;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:600;text-align:center;cursor:pointer}
+    .tg-kbtn.add{background:rgba(20,195,142,.12);border-style:dashed;border-color:rgba(20,195,142,.4);color:var(--ac);max-width:48px}
     .img-prev{max-width:220px;max-height:140px;border-radius:10px;border:1px solid var(--bd2);margin-top:6px;display:none}
     .muted{color:var(--mu);font-size:11.5px}
   </style>
@@ -80,7 +90,7 @@
         <button type="button" class="btn mu sm" id="btnReloadAll">Refresh</button>
       </div>
     </div>
-    <div class="muted">Authorized Telegram broadcasters (<code>BROADCASTER_ID</code> in env) can also send <code>/broadcast</code> or <code>/schedule</code> directly to Donkey Bot with live progress, custom emojis, photos/videos, buttons &amp; schedules.</div>
+    <div class="muted">Authorized Telegram broadcasters (<code>BROADCASTER_ID</code> in env) can send <code>/broadcast</code> or <code>/schedule</code> to Donkey Bot for a live interactive studio with <b>➕</b> button rows, audio/photo/video/GIF/sticker support, and live <b>Pause / Resume / Stop</b> controls.</div>
 
     <div class="grid2">
       <div>
@@ -109,9 +119,10 @@
           <button type="button" class="btn mu sm" data-ins="<i>Italic</i>">I</button>
           <button type="button" class="btn mu sm" data-ins="<code>CODE</code>">Code</button>
           <button type="button" class="btn mu sm" data-ins="<tg-spoiler>Spoiler</tg-spoiler>">Spoiler</button>
-          <button type="button" class="btn mu sm" data-ins='<tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji>'>+ TG Premium Emoji</button>
+          <button type="button" class="btn mu sm" data-ins="{first_name}">+ {first_name}</button>
+          <button type="button" class="btn mu sm" data-ins='<tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji>'>+ TG Emoji</button>
         </div>
-        <textarea id="msgText" rows="5" placeholder="Write your announcement, promo, or bonus alert…"></textarea>
+        <textarea id="msgText" rows="5" placeholder="Write your announcement, promo, or bonus alert… Use {first_name} for player name"></textarea>
 
         <div class="subbox">
           <div class="row" style="justify-content:space-between">
@@ -139,6 +150,17 @@
             <label class="chk"><input type="checkbox" id="optNoPreview"> Disable Link Preview</label>
           </div>
         </div>
+
+        <div class="tg-prev">
+          <div class="row" style="justify-content:space-between;margin-bottom:6px">
+            <strong style="font-size:12px;color:var(--mu)">Live Telegram Post Preview</strong>
+            <span class="badge" id="previewTagBadge">HTML</span>
+          </div>
+          <div class="tg-bubble" id="tgPreviewBubble">
+            <div class="tg-txt" id="tgPreviewEmpty" style="color:var(--mu);font-style:italic">Type a message or attach media to preview…</div>
+          </div>
+          <div class="tg-kbd" id="tgPreviewKbd"></div>
+        </div>
       </div>
 
       <div>
@@ -154,12 +176,16 @@
 
         <div class="subbox">
           <div class="row" style="justify-content:space-between">
-            <strong style="font-size:12.5px">Inline Buttons (up to 6)</strong>
+            <strong style="font-size:12.5px">Inline Buttons (up to 8)</strong>
             <div class="row">
               <button type="button" class="btn mu sm" id="btnAddPlayPreset">+ Play App</button>
               <button type="button" class="btn mu sm" id="btnAddChannelPreset">+ Channel</button>
               <button type="button" class="btn ok sm" id="btnAddRowBtn">+ Add Button</button>
             </div>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <input id="quickBtnInp" placeholder="Quick add: Play Now - https://t.me/Donkeybetbot/ethiopia" style="flex:1;font-size:12px;padding:6px 9px">
+            <button type="button" class="btn mu sm" id="btnQuickParse">Parse</button>
           </div>
           <div id="buttonsBuilder"></div>
         </div>
@@ -205,7 +231,10 @@
   </div>
 
   <div class="card">
-    <h2 id="historyTitle">Broadcast Delivery History</h2>
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 id="historyTitle" style="margin:0">Broadcast Delivery History</h2>
+      <button type="button" class="btn mu sm" id="btnClearHistory">Clear History</button>
+    </div>
     <div id="historyBox">No broadcasts sent yet</div>
   </div>
 </div>
@@ -222,11 +251,12 @@ let uploadedDataUrl = '';
 const selectedIds = new Set();
 let cachedUsers = [];
 let buttonRows = [{ text: '', url: '', type: 'url' }];
+let historyCache = [];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-if ($('bcCrestSlot')) $('bcCrestSlot').innerHTML = `<img src="/assets/aistudio/1796309659148_1__a561cd5e.jpg" alt="Donkey Bet" style="width:24px;height:24px;border-radius:5px;object-fit:cover;border:1px solid rgba(245,166,35,.45);display:block">`;
+if ($('bcCrestSlot')) $('bcCrestSlot').innerHTML = Art.crestSvg ? Art.crestSvg(24) : '';
 if ($('btnReloadAll')) $('btnReloadAll').innerHTML = `${dkIco('refresh', 14)} Refresh`;
 if ($('btnSendBroadcast')) $('btnSendBroadcast').innerHTML = `${dkIco('send', 14)} Send Fast Broadcast`;
 if ($('progressTitle')) $('progressTitle').innerHTML = `${dkIco('megaphone', 16)} Broadcast Sending Progress`;
@@ -291,6 +321,42 @@ async function api(path, method = 'GET', body) {
   }
 }
 
+function updateTelegramPreview() {
+  const bubble = $('tgPreviewBubble');
+  const kbd = $('tgPreviewKbd');
+  const tagBadge = $('previewTagBadge');
+  if (!bubble || !kbd) return;
+
+  const rawText = $('msgText').value || '';
+  const previewText = rawText.replace(/\{first_name\}/gi, 'Abebe').replace(/\{name\}/gi, 'Abebe Kebede').replace(/\{username\}/gi, '@abebe');
+  const imgSrc = uploadedDataUrl || ($('imgUrlInp').value.trim().match(/^https?:\/\//i) ? $('imgUrlInp').value.trim() : '');
+  const capAbove = $('optCapAbove').checked;
+  const spoiler = $('optSpoiler').checked;
+  const parseMode = $('parseModeSel').value || 'Plain';
+  const effLabel = $('effectSel').selectedOptions[0]?.textContent || '';
+  if (tagBadge) tagBadge.textContent = `${parseMode}${effLabel && $('effectSel').value ? ' · ' + effLabel : ''}`;
+
+  const textHtml = previewText ? `<div class="tg-txt">${esc(previewText)}</div>` : '';
+  const imgHtml = imgSrc ? `<img src="${esc(imgSrc)}" class="${spoiler ? 'blur' : ''}" alt="Media preview">` : '';
+  const bodyHtml = !textHtml && !imgHtml
+    ? '<div class="tg-txt" style="color:var(--mu);font-style:italic">Type a message or attach media to preview…</div>'
+    : (capAbove ? `${textHtml}${imgHtml}` : `${imgHtml}${textHtml}`);
+
+  bubble.innerHTML = `${bodyHtml}<div class="tg-meta"><span>${$('optSilent').checked ? '🔇' : '🔔'} ${$('optProtect').checked ? '🔒' : ''}</span><span>Donkey Bot</span></div>`;
+
+  const validBtns = buttonRows.filter(b => b.text && b.url);
+  const rows = [];
+  for (let i = 0; i < validBtns.length; i += 2) {
+    rows.push(validBtns.slice(i, i + 2));
+  }
+  kbd.innerHTML = rows.map(row => `
+    <div class="tg-kbd-row">${row.map(b => `<div class="tg-kbtn">${esc(b.text)}${b.type === 'copy' ? ' 📋' : (b.type === 'webapp' ? ' ⚡' : ' ↗')}</div>`).join('')}</div>
+  `).join('') + (validBtns.length < 8 ? `<div class="tg-kbd-row"><button type="button" class="tg-kbtn add" id="previewQuickAddBtn" title="Add inline button">➕</button></div>` : '');
+
+  const qAdd = $('previewQuickAddBtn');
+  if (qAdd) qAdd.onclick = () => $('btnAddRowBtn').click();
+}
+
 function renderButtonsBuilder() {
   const wrap = $('buttonsBuilder');
   if (!wrap) return;
@@ -313,6 +379,7 @@ function renderButtonsBuilder() {
       const f = el.dataset.bf;
       if (buttonRows[i]) buttonRows[i][f] = el.value;
       if (f === 'type') renderButtonsBuilder();
+      updateTelegramPreview();
     };
     el.oninput = upd;
     el.onchange = upd;
@@ -324,23 +391,56 @@ function renderButtonsBuilder() {
       renderButtonsBuilder();
     };
   });
+  updateTelegramPreview();
 }
 renderButtonsBuilder();
 
+function parseQuickButtonString(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (s.includes('|')) {
+    const parts = s.split('|').map(p => p.trim());
+    const type = ['webapp', 'web_app', 'app'].includes((parts[2] || '').toLowerCase())
+      ? 'webapp'
+      : (['copy', 'copy_text'].includes((parts[2] || '').toLowerCase()) ? 'copy' : 'url');
+    if (parts[0] && parts[1]) return { text: parts[0], url: parts[1], type };
+  }
+  const m = s.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (!m) return null;
+  let rhs = m[2].trim();
+  let type = 'url';
+  if (/^webapp:/i.test(rhs)) { type = 'webapp'; rhs = rhs.replace(/^webapp:/i, '').trim(); }
+  else if (/^copy:/i.test(rhs)) { type = 'copy'; rhs = rhs.replace(/^copy:/i, '').trim(); }
+  return { text: m[1].trim(), url: rhs, type };
+}
+
+$('btnQuickParse').onclick = () => {
+  const parsed = parseQuickButtonString($('quickBtnInp').value);
+  if (!parsed) return toast('Format: Button Label - https://example.com', true);
+  if (buttonRows.length === 1 && !buttonRows[0].text && !buttonRows[0].url) buttonRows = [];
+  if (buttonRows.length >= 8) return toast('Max 8 buttons', true);
+  buttonRows.push(parsed);
+  $('quickBtnInp').value = '';
+  renderButtonsBuilder();
+};
+$('quickBtnInp').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('btnQuickParse').click(); }
+});
+
 $('btnAddRowBtn').onclick = () => {
-  if (buttonRows.length >= 6) return toast('Max 6 inline buttons per broadcast', true);
+  if (buttonRows.length >= 8) return toast('Max 8 inline buttons per broadcast', true);
   buttonRows.push({ text: '', url: '', type: 'url' });
   renderButtonsBuilder();
 };
 $('btnAddPlayPreset').onclick = () => {
   if (buttonRows.length === 1 && !buttonRows[0].text && !buttonRows[0].url) buttonRows = [];
-  if (buttonRows.length >= 6) return toast('Max 6 buttons', true);
+  if (buttonRows.length >= 8) return toast('Max 8 buttons', true);
   buttonRows.push({ text: '🎮 Play Donkey Bet', url: window.location.origin + '/', type: 'webapp' });
   renderButtonsBuilder();
 };
 $('btnAddChannelPreset').onclick = () => {
   if (buttonRows.length === 1 && !buttonRows[0].text && !buttonRows[0].url) buttonRows = [];
-  if (buttonRows.length >= 6) return toast('Max 6 buttons', true);
+  if (buttonRows.length >= 8) return toast('Max 8 buttons', true);
   buttonRows.push({ text: '📢 Official Channel', url: 'https://t.me/DonkeyBetofficial', type: 'url' });
   renderButtonsBuilder();
 };
@@ -353,8 +453,16 @@ document.querySelectorAll('[data-ins]').forEach(btn => {
     const e = ta.selectionEnd || ta.value.length;
     ta.value = ta.value.slice(0, s) + snip + ta.value.slice(e);
     ta.focus();
-    $('parseModeSel').value = 'HTML';
+    if (!snip.startsWith('{')) $('parseModeSel').value = 'HTML';
+    updateTelegramPreview();
   };
+});
+
+['msgText', 'parseModeSel', 'effectSel', 'optCapAbove', 'optSpoiler', 'optProtect', 'optSilent', 'optNoPreview'].forEach(id => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener('input', updateTelegramPreview);
+  el.addEventListener('change', updateTelegramPreview);
 });
 
 const toLocalDatetimeInput = d => {
@@ -418,6 +526,7 @@ $('imgUrlInp').oninput = () => {
   } else if (!u && !uploadedDataUrl) {
     $('imgPreview').style.display = 'none';
   }
+  updateTelegramPreview();
 };
 
 $('imgFileInp').onchange = e => {
@@ -433,6 +542,7 @@ $('imgFileInp').onchange = e => {
     uploadedDataUrl = String(reader.result || '');
     $('imgPreview').src = uploadedDataUrl;
     $('imgPreview').style.display = 'block';
+    updateTelegramPreview();
   };
   reader.readAsDataURL(f);
 };
@@ -442,6 +552,7 @@ $('btnClearImg').onclick = () => {
   $('imgFileInp').value = '';
   $('imgUrlInp').value = '';
   $('imgPreview').style.display = 'none';
+  updateTelegramPreview();
 };
 
 let searchTimer = null;
@@ -496,8 +607,41 @@ let pollTimer = null;
 function scheduleProgressPoll(isRunning) {
   clearTimeout(pollTimer);
   if (isRunning) {
-    pollTimer = setTimeout(() => loadList(), 1000);
+    pollTimer = setTimeout(() => loadList(), 900);
   }
+}
+
+function reuseHistoryEntry(idx) {
+  const rec = historyCache[idx];
+  const snap = rec && rec.snapshot;
+  if (!snap) return toast('No snapshot saved for this older broadcast', true);
+  $('targetMode').value = snap.targetMode || 'all';
+  $('targetMode').onchange();
+  $('msgText').value = snap.text || '';
+  $('parseModeSel').value = snap.parseMode || '';
+  $('imgUrlInp').value = snap.imageUrl || '';
+  if (snap.imageUrl) {
+    $('imgPreview').src = snap.imageUrl;
+    $('imgPreview').style.display = 'block';
+  }
+  $('effectSel').value = snap.effect || '';
+  $('optCapAbove').checked = Boolean(snap.showCaptionAboveMedia);
+  $('optSpoiler').checked = Boolean(snap.hasSpoiler);
+  $('optProtect').checked = Boolean(snap.protectContent);
+  $('optSilent').checked = Boolean(snap.disableNotification);
+  $('optNoPreview').checked = Boolean(snap.disableWebPagePreview);
+
+  const flat = Array.isArray(snap.buttons) ? snap.buttons.flat() : [];
+  buttonRows = flat.length
+    ? flat.map(b => {
+        if (b.web_app?.url) return { text: b.text || '', url: b.web_app.url, type: 'webapp' };
+        if (b.copy_text?.text) return { text: b.text || '', url: b.copy_text.text, type: 'copy' };
+        return { text: b.text || '', url: b.url || '', type: b.type || 'url' };
+      })
+    : [{ text: '', url: '', type: 'url' }];
+  renderButtonsBuilder();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  toast('Broadcast loaded into editor');
 }
 
 async function loadList() {
@@ -514,22 +658,55 @@ async function loadList() {
     const done = Number(p.sent || 0) + Number(p.failed || 0);
     const total = Number(p.total || 0);
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const isPaused = Boolean(p.paused || p.status === 'PAUSED');
     $('progressCard').style.display = 'block';
     $('progressBox').innerHTML = `
-      <div class="row" style="justify-content:space-between;margin-bottom:6px">
-        <span>Job <code>${esc(p.jobId)}</code> · ${esc(p.targetMode)}</span>
-        <span>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <div class="row">
+          <span>Job <code>${esc(p.jobId)}</code> · ${esc(p.targetMode)}</span>
+          <span class="badge ${isPaused ? 'wa' : 'ok'}">${isPaused ? 'PAUSED' : 'SENDING'}</span>
+        </div>
+        <div class="row">
           <span class="badge ok">${Number(p.sent || 0)} sent</span>
           <span class="badge ${p.failed ? 'no' : ''}">${Number(p.failed || 0)} failed</span>
           <span class="badge wa">${Number(p.ratePerSec || 0)} msg/s · ETA ${Number(p.etaSec || 0)}s</span>
           <span class="badge">${done} / ${total} (${pct}%)</span>
-        </span>
+          ${isPaused
+            ? `<button type="button" class="btn ok sm" id="btnJobResume">▶ Resume</button>`
+            : `<button type="button" class="btn gold sm" id="btnJobPause">⏸ Pause</button>`}
+          <button type="button" class="btn rd sm" id="btnJobStop">⏹ Stop</button>
+        </div>
       </div>
-      <div style="height:8px;background:var(--bg2);border:1px solid var(--bd);border-radius:999px;overflow:hidden">
-        <div style="height:100%;width:${pct}%;background:var(--ac);transition:width .25s"></div>
+      <div style="height:9px;background:var(--bg2);border:1px solid var(--bd);border-radius:999px;overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:${isPaused ? 'var(--gold)' : 'var(--ac)'};transition:width .25s"></div>
       </div>
       ${p.lastError ? `<div style="color:var(--rd);font-size:12px;margin-top:6px">Last error: ${esc(p.lastError)}</div>` : ''}
     `;
+
+    const pauseBtn = $('btnJobPause');
+    if (pauseBtn) {
+      pauseBtn.onclick = async () => {
+        const r = await api('/api/admin/broadcast/pause', 'POST', { jobId: p.jobId });
+        toast(r.message || 'Paused', !r.success);
+        loadList();
+      };
+    }
+    const resumeBtn = $('btnJobResume');
+    if (resumeBtn) {
+      resumeBtn.onclick = async () => {
+        const r = await api('/api/admin/broadcast/resume', 'POST', { jobId: p.jobId });
+        toast(r.message || 'Resumed', !r.success);
+        loadList();
+      };
+    }
+    const stopBtn = $('btnJobStop');
+    if (stopBtn) {
+      stopBtn.onclick = async () => {
+        const r = await api('/api/admin/broadcast/stop', 'POST', { jobId: p.jobId });
+        toast(r.message || 'Stopping…', !r.success);
+        loadList();
+      };
+    }
   } else {
     $('progressCard').style.display = 'none';
     $('progressBox').innerHTML = '';
@@ -542,7 +719,7 @@ async function loadList() {
     ${sched.map(j => `<tr>
       <td><code>${esc(j.id)}</code></td>
       <td>${j.targetMode === 'selected' ? `${j.userIdsCount} Selected` : esc(j.targetMode)}</td>
-      <td>${j.hasImage ? '[Media] ' : ''}${esc(j.textPreview || '(Media)')}</td>
+      <td>${j.hasImage ? `[${esc((j.mediaType || 'Media').toUpperCase())}] ` : ''}${esc(j.textPreview || '(Media)')}</td>
       <td>${j.buttonText ? esc(j.buttonText) : '—'}</td>
       <td>${j.scheduleAt ? new Date(j.scheduleAt).toLocaleString() : 'Immediate'} · <b>${esc(j.repeatRule || 'none')}</b></td>
       <td><span class="badge wa">${esc(j.status)}</span></td>
@@ -559,17 +736,27 @@ async function loadList() {
   });
 
   const hist = d.history || [];
+  historyCache = hist;
   $('historyBox').innerHTML = hist.length ? `<table>
-    <tr><th>ID</th><th>Target</th><th>Sent / Speed</th><th>Content</th><th>Buttons &amp; Opts</th><th>Finished</th></tr>
-    ${hist.map(h => `<tr>
+    <tr><th>ID</th><th>Target</th><th>Sent / Status</th><th>Content</th><th>Buttons &amp; Opts</th><th>Finished</th><th>Reuse</th></tr>
+    ${hist.map((h, idx) => {
+      const st = String(h.status || 'COMPLETED').toUpperCase();
+      const stCls = st === 'COMPLETED' ? 'ok' : (st === 'STOPPED' ? 'wa' : 'no');
+      return `<tr>
       <td><code>${esc(h.id)}</code></td>
       <td>${esc(h.targetMode)} (${h.targetCount})</td>
-      <td><span class="badge ok">${h.sent} sent</span> ${h.failed ? `<span class="badge no">${h.failed} failed</span>` : ''} ${h.ratePerSec ? `<span class="badge">${h.ratePerSec} msg/s</span>` : ''}${h.lastError ? `<div style="color:var(--rd);font-size:11px;margin-top:2px">${esc(h.lastError)}</div>` : ''}</td>
-      <td>${h.hasImage ? '[Media] ' : ''}${esc(h.textPreview || '(Media)')}</td>
+      <td><span class="badge ${stCls}">${esc(st)}</span> <span class="badge ok">${h.sent} sent</span> ${h.failed ? `<span class="badge no">${h.failed} err</span>` : ''} ${h.ratePerSec ? `<span class="badge">${h.ratePerSec} msg/s</span>` : ''}${h.lastError ? `<div style="color:var(--rd);font-size:11px;margin-top:2px">${esc(h.lastError)}</div>` : ''}</td>
+      <td>${h.hasImage ? `[${esc((h.mediaType || 'Media').toUpperCase())}] ` : ''}${esc(h.textPreview || '(Media)')}</td>
       <td>${h.buttonText ? esc(h.buttonText) : '—'}<div class="muted">${esc(h.parseMode || '')}${h.effectId ? ' · Effect' : ''}</div></td>
       <td>${new Date(h.completedAt).toLocaleString()}</td>
-    </tr>`).join('')}
+      <td>${h.snapshot ? `<button type="button" class="btn mu sm" data-reuse="${idx}">Reuse</button>` : '—'}</td>
+    </tr>`;
+    }).join('')}
   </table>` : '<span style="color:var(--mu)">No broadcasts sent yet</span>';
+
+  $('historyBox').querySelectorAll('[data-reuse]').forEach(b => {
+    b.onclick = () => reuseHistoryEntry(Number(b.dataset.reuse));
+  });
 }
 
 function buildPayload() {
@@ -619,6 +806,12 @@ async function loadAll() {
 }
 
 $('btnReloadAll').onclick = loadAll;
+
+$('btnClearHistory').onclick = async () => {
+  const r = await api('/api/admin/broadcast/history/clear', 'POST', {});
+  toast(r.message || (r.success ? 'History cleared' : 'Failed'), !r.success);
+  if (r.success) loadList();
+};
 
 $('btnSendTest').onclick = async () => {
   $('btnSendTest').disabled = true;
